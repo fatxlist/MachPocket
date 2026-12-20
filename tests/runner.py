@@ -21,3 +21,11 @@ assert "main →" not in run(mutate(commands[0x80000028]+8,0))
 assert "main →" not in run(mutate(commands[0x80000034]+8,0xffffffff))
 assert "UIKit" in run(data.replace(b"libSystem",b"libCustom"))
 print("Runner tests passed")
+pulse=pathlib.Path("build/Pulse").read_bytes()
+result=run(pulse,"x","2","2","3")
+frames=result.split("MPUI1\n")[1:]
+assert len(frames)==4, result
+for frame,(icon,taps) in zip(frames,[("heart","000"),("star","001"),("bolt","002"),("heart","000")]):
+    assert frame.startswith(f"I00 {icon}.fill\nL01 Pulse   /   {taps}\nB02 Ещё один\nB03 Сбросить\n"),frame
+assert "Нет такой кнопки" in run(pulse,"x","9")
+print("Pulse callbacks passed")

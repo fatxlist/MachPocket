@@ -35,4 +35,9 @@ int main(int argc,char **argv){
     if(argc>1) argument.length=snprintf((char*)argument.data,sizeof argument.data,"%s",argv[1]);
     call(&env,NULL,(jbyteArray)&image,(jbyteArray)&argument);
     fwrite(reply.data,1,reply.length,stdout);
+    for(int i=2;i<argc;i++){
+        image.length=1;argument.length=1;argument.data[0]=argv[i][0]-48;
+        call(&env,NULL,(jbyteArray)&image,(jbyteArray)&argument);
+        fwrite(reply.data,1,reply.length,stdout);
+    }
 }

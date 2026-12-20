@@ -23,7 +23,7 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           CLANG=clang-18 LD64=ld64.lld-18 bash build.sh
-          javac -d build/tests src/PackageFile.java tests/PackageTest.java
+          javac -d build/tests src/PackageFile.java src/Compatibility.java src/Scene.java tests/PackageTest.java
           java -cp build/tests dev.machpocket.PackageTest
           aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c -o build/check
           python3 tests/runner.py qemu-aarch64 build/check
@@ -33,3 +33,4 @@ jobs:
           path: |
             build/MachPocket.apk
             build/assets/Orbit.ipa
+            build/assets/Pulse.ipa

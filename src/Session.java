@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT
+package dev.machpocket;
+
+import android.content.*;
+import android.os.*;
+import android.system.OsConstants;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+// One isolated service per launch. Only the initial transaction carries a program.
+final class Session implements ServiceConnection {
+    private final Main ui;
+    private byte[] image, argument;
+    private IBinder binder;
+    private boolean bound,pending;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final Runnable timeout=()->fail("Истекло время ожидания.");
+    Session(Main ui) { this.ui=ui; }
+
+    void open(byte[] data,byte[] arg) {
+        image=data; argument=arg;
+        try {
+            bound=ui.bindIsolatedService(new Intent(ui,Worker.class),Context.BIND_AUTO_CREATE,
+                "job"+UUID.randomUUID().toString().replace("-",""),ui.getMainExecutor(),this);
+        } catch(RuntimeException ignored) {}
+        if(bound) handler.postDelayed(timeout,8000);
+        else ui.result("Android не создал изолированный процесс.");
+    }
+    void close() {
+        handler.removeCallbacks(timeout);
+        if(bound) { bound=false; ui.unbindService(this); }
+        image=null; binder=null;
+    }
+    private void fail(String msg) {
+        if(bound) ui.result(msg);
+    }
+    @Override public void onServiceDisconnected(ComponentName name) {
+        fail("Процесс завершился аварийно или истекли 4 секунды.");
+    }
+    @Override public void onServiceConnected(ComponentName name,IBinder remote) {
+        if(!bound) return;
+        binder=remote;
+        call(image,argument);
+        image=null;
+    }
+    void tap(int index) {
+        if(bound && !pending) call(null,new byte[]{(byte)index});
+    }
+    private void call(byte[] data,byte[] arg) {
+        IBinder remote=binder;
+        pending=true;
+        handler.removeCallbacks(timeout);
+        handler.postDelayed(timeout,8000);
+        new Thread(()->{
+            Parcel in=Parcel.obtain(),out=Parcel.obtain();
+            try(SharedMemory shm=data==null?null:SharedMemory.create("mach",data.length)){
+                if(shm!=null){
+                    ByteBuffer buf=shm.mapReadWrite();
+                    try { buf.put(data); } finally { SharedMemory.unmap(buf); }
+                    if(!shm.setProtect(OsConstants.PROT_READ)) throw new IOException();
+                    shm.writeToParcel(in,0);
+                }
+                in.writeByteArray(arg);
+                if(!remote.transact(data==null?Worker.TAP:Worker.RUN,in,out,0)) throw new IOException();
+                out.readException();
+                String text=new String(out.createByteArray(),StandardCharsets.UTF_8);
+                handler.post(()->{
+                    if(!bound) return;
+                    pending=false;
+                    handler.removeCallbacks(timeout);
+                    ui.result(text);
+                });
+            } catch(Exception e) {
+                handler.post(()->fail("Ошибка выполнения или превышен лимит времени."));
+            } finally { in.recycle(); out.recycle(); }
+        }).start();
+    }
+}

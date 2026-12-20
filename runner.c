@@ -21,6 +21,7 @@ static int line(const char *s) {
     output[used]=0;
     return 0;
 }
+#include "bridge.h"
 struct segment { u64 addr, size, offset, bytes; unsigned prot; };
 #define BASE 0x100000000ULL
 #define LIMIT (16u<<20)
@@ -53,12 +54,10 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
                     if(id>=total || ((raw>>24)&255)) return 0;
                     u32 imp=word(f+im+id*4);
                     u64 name=names+(imp>>9);
-                    if((imp&511)!=1 || name>=n || !memchr(f+name,0,n-name)) return 0;
+                    if(!(imp&255) || (imp&511)>4 || name>=n || !memchr(f+name,0,n-name)) return 0;
                     const char *sym=(const char*)f+name;
-                    if(!strcmp(sym,"_puts")) value=(uintptr_t)line;
-                    else if(!strcmp(sym,"_strlen")) value=(uintptr_t)strlen;
-                    else if(!strcmp(sym,"_strcmp")) value=(uintptr_t)strcmp;
-                    else return 0;
+                    value=resolve(sym);
+                    if(!value) return 0;
                 } else {
                     u64 target=(raw&0xfffffffffULL)-(fmt==2?BASE:0);
                     if(target>=LIMIT || ((raw>>36)&255)) return 0;
@@ -120,7 +119,11 @@ static const char *run(const byte *b,size_t n,char *arg) {
             if(size<24) return bad;
             u32 name=word(p+8);
             if(name>=size || !memchr(p+name,0,size-name)) return bad;
-            if(strcmp((const char*)p+name,"/usr/lib/libSystem.B.dylib") || lib++) unsupported=1;
+            const char *path=(const char*)p+name;
+            if(++lib>4 || (strcmp(path,"/usr/lib/libSystem.B.dylib") &&
+                strcmp(path,"/usr/lib/libobjc.A.dylib") &&
+                strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") &&
+                strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit"))) unsupported=1;
             break;
         }
         case 0x80000022:
@@ -132,7 +135,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         }
     }
     if(encrypted) return "Зашифрованный файл. Нужна собственная незашифрованная сборка.";
-    if(unsupported) return "Нужны системные библиотеки или функции iOS. UIKit, Swift и Foundation недоступны.";
+    if(unsupported) return "Нужны системные библиотеки или функции iOS. Доступна лишь часть UIKit и Foundation, без Swift.";
     if(!ios || pos!=end || entry<end || (entry&3)) return bad;
     int valid=0;
     for(unsigned i=0;i<count;i++)
@@ -162,6 +165,8 @@ static const char *run(const byte *b,size_t n,char *arg) {
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};
     typedef int (*Start)(int,char**,char**,char**);
     int status=((Start)(mem+entry))(*arg?2:1,argv,empty,empty);
+    if(window && !status) return snapshot(); // Retain code for target/action until worker exits.
+    if(unsupported){ result=snapshot(); goto done; }
     if(used<sizeof output-64) snprintf(output+used,sizeof output-used,"\nmain → %d",status);
     result=output;
 done:
@@ -170,9 +175,10 @@ done:
 }
 #ifdef HOST_TEST
 int main(int argc,char **argv){
-    static byte data[512*1024];
+    static byte data[8*1024*1024];
     size_t n=fread(data,1,sizeof data,stdin);
     puts(run(data,n,argc>1?argv[1]:""));
+    for(int i=2;i<argc;i++) puts(tap(argv[i][0]-'0'));
 }
 #else
 #include <jni.h>
@@ -183,7 +189,8 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass
     char a[257]={0};
     int size=(*e)->GetArrayLength(e,arg);
     (*e)->GetByteArrayRegion(e,arg,0,size>256?256:size,(jbyte*)a);
-    const char *s=run((const byte*)b,(*e)->GetArrayLength(e,data),a);
+    int bytes=(*e)->GetArrayLength(e,data);
+    const char *s=bytes>1?run((const byte*)b,bytes,a):tap((unsigned char)a[0]);
     (*e)->ReleaseByteArrayElements(e,data,b,JNI_ABORT);
     jsize n=strlen(s);
     jbyteArray out=(*e)->NewByteArray(e,n);

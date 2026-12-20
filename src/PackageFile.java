@@ -4,7 +4,7 @@ import java.io.*;
 import java.util.zip.*;
 
 final class PackageFile {
-    static final int MAX = 384 * 1024;
+    static final int MAX = 8 * 1024 * 1024;
     static byte[] read(InputStream in, int limit) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
@@ -23,7 +23,7 @@ final class PackageFile {
             in.reset();
             if (!zip) return read(in,MAX);
             try (ZipInputStream z=new ZipInputStream(in)) {
-                int budget=8*1024*1024, count=0;
+                int budget=32*1024*1024, count=0;
                 for (ZipEntry e; (e=z.getNextEntry())!=null;) {
                     if (++count>1024) throw new IOException("Слишком много файлов в IPA.");
                     String[] path=e.getName().split("/",-1);

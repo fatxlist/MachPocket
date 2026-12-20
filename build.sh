@@ -2,7 +2,7 @@
 set -euo pipefail
 BT=${BT:-"$ANDROID_HOME/build-tools/37.0.0"}
 API=${API:-"$ANDROID_HOME/platforms/android-37.0/android.jar"}
-mkdir -p build/{classes,lib/arm64-v8a,dex}
+mkdir -p build/{gen,classes,lib/arm64-v8a,dex}
 bash example/build.sh
 SO=build/lib/arm64-v8a/libpocket.so
 if [[ -n ${CROSS_GCC:-} ]]; then
@@ -19,9 +19,10 @@ else
     -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384,-soname,libpocket.so runner.c -o "$SO"
 fi
 "$BT/aapt2" compile --dir res -o build/res.zip
-"$BT/aapt2" link -I "$API" --manifest AndroidManifest.xml -A build/assets -o build/base.apk build/res.zip
-javac --release 11 -cp "$API" -d build/classes src/*.java
-java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib "$API" --output build/dex build/classes/dev/machpocket/*.class
+"$BT/aapt2" link -I "$API" --manifest AndroidManifest.xml --java build/gen -A build/assets -o build/base.apk build/res.zip
+CLASSES=$(mktemp -d build/classes/run-XXXXXX)
+javac --release 11 -cp "$API" -d "$CLASSES" src/*.java build/gen/dev/machpocket/R.java
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib "$API" --output build/dex "$CLASSES"/dev/machpocket/*.class
 (cd build && zip -q base.apk lib/arm64-v8a/libpocket.so && zip -qj base.apk dex/classes.dex)
 "$BT/zipalign" -f -P 16 4 build/base.apk build/aligned.apk
 if [[ ! -f build/debug.jks ]]; then
