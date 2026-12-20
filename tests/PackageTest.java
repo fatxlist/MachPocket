@@ -63,6 +63,12 @@ public class PackageTest {
         catch(IOException expected){
             if(!expected.getMessage().contains("Повтор записи в IPA: @rpath/f1.dylib")) throw expected;
         }
+        PackageFile runtime=PackageFile.open(new File("build/runtime/Runtime.ipa"));
+        if(runtime.libraries.size()!=2 || !runtime.libraries.containsKey("@rpath/Leaf.dylib") ||
+           !Compatibility.inspect(runtime.program,runtime.libraries.keySet()).contains("Необязательные без реализации: WidgetKit")) throw new AssertionError();
+        String report=Compatibility.inspect(runtime.program,runtime.libraries.keySet());
+        if(!report.contains("_swift_slowAlloc") || !report.contains("__Znwm")) throw new AssertionError(report);
+        Files.write(Paths.get("build/runtime.bin"),runtime.payload());
         System.out.println("Package tests passed");
     }
 }

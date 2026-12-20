@@ -214,10 +214,20 @@ final class PackageFile {
                 for(String path:required)
                     if(duplicates.contains(path)) throw new IOException("Повтор записи в IPA: "+path);
                 int remaining=16*MIB;
-                for(String path:required){
+                ArrayDeque<String> queue=new ArrayDeque<>(required);
+                while(!queue.isEmpty()){
+                    String path=queue.removeFirst();
                     ZipEntry lib=available.get(path);
                     try {
                         byte[] bytes=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB));
+                        Set<String> imports=new LinkedHashSet<>();
+                        Compatibility.inspect(bytes,available.keySet(),imports,true);
+                        for(String dep:imports){
+                            if(!required.add(dep)) continue;
+                            if(required.size()>MAX_LIBRARIES) throw new IOException("Больше 64 библиотек с учётом вложенных.");
+                            if(duplicates.contains(dep)) throw new IOException("Повтор записи в IPA: "+dep);
+                            queue.addLast(dep);
+                        }
                         app.libraries.put(path,bytes);
                         remaining-=bytes.length;
                     } catch(IOException e){

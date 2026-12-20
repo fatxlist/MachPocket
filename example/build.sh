@@ -72,3 +72,4 @@ with zipfile.ZipFile("build/assets/Score.ipa","w",zipfile.ZIP_DEFLATED) as z:
  z.writestr("Payload/Score.app/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Score",CFBundleIdentifier="dev.machpocket.score",CFBundleDisplayName="Score",CFBundleShortVersionString="1.0")))
 PY
 python3 tests/many.py "${CLANG:-clang-19}" "${LD64:-ld64.lld-19}"
+bash tests/runtime.sh

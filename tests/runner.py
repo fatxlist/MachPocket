@@ -60,3 +60,27 @@ result=run(many)
 assert "main → 91" in result,result
 assert "main →" not in run(many[:8]+struct.pack("<I",65)+many[12:])
 print("13 direct imports and 10 unused frameworks passed")
+runtime=pathlib.Path("build/runtime.bin").read_bytes()
+result=run(runtime)
+assert "main → 42" in result,result
+for symbol in (b"__Znwm",b"_swift_slowAlloc",b"_leaf"):
+    assert symbol in runtime
+    assert "main →" not in run(runtime.replace(symbol, symbol[:-1]+b"X",1))
+print("C++ operators, Swift raw allocation, absent weak import and nested dylib passed")
+# An optional library alone cannot turn a required symbol into a null pointer.
+strong=bytearray(runtime)
+base=12+4*struct.unpack_from("<I",strong,8)[0]
+pos=base+32
+for _ in range(struct.unpack_from("<I",strong,base+16)[0]):
+    cmd,length=struct.unpack_from("<II",strong,pos)
+    if cmd==0x80000034:
+        fix=base+struct.unpack_from("<I",strong,pos+8)[0]
+        table,strings,count,fmt=struct.unpack_from("<IIII",strong,fix+8)
+        assert fmt==1
+        for offset in range(fix+table,fix+table+4*count,4):
+            imp=struct.unpack_from("<I",strong,offset)[0]
+            if strong.startswith(b"_optional\0",fix+strings+(imp>>9)):
+                assert imp&256
+                struct.pack_into("<I",strong,offset,imp&~256)
+    pos+=length
+assert "_optional" in run(strong)

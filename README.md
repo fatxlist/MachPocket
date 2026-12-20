@@ -5,15 +5,23 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.4.2** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.5.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Скачать APK](https://raw.githubusercontent.com/fatxlist/MachPocket/6d4648ea801c3f25a56782f0cdfa240a850a04d8/v0.4.2/MachPocket-0.4.2-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/6d4648ea801c3f25a56782f0cdfa240a850a04d8/v0.4.2/MachPocket-0.4.2.sha256) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
+[Скачать APK](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/MachPocket-0.5.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/MachPocket-0.5.0.sha256) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
 
-## Импорт больших IPA в 0.4.2
+## Вложенные библиотеки и необязательные импорты
 
-MachPocket читает команды LC_LOAD_DYLIB основного ARM64-файла и распаковывает только нужные библиотеки из Frameworks. В отчёте указаны их пути в порядке импорта. Дубликат нужной записи и превышение лимита теперь диагностируются отдельно. Тест Many вызывает 13 функций из разных библиотек и пропускает 10 лишних фреймворков.
+[Скачать Runtime.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/Runtime.ipa) · [Исходный код теста](tests/runtime.sh)
+
+Откройте Runtime.ipa и выберите запуск. Ожидается `main → 42`. Тест на C++ вызывает две функции Swift ABI для работы с памятью. Библиотека Mid вызывает Leaf. Программа проверяет указатель на отсутствующую необязательную функцию перед вызовом. Для обязательного символа загрузчик возвращает ошибку, если реализации нет.
+
+Отчёт перечисляет обязательные и необязательные зависимости отдельно и показывает до четырёх примеров символов на библиотеку из таблицы chained imports. Статическая проверка не гарантирует запуск.
+
+## Импорт больших IPA
+
+MachPocket читает команды LC_LOAD_DYLIB основного ARM64-файла и распаковывает нужные библиотеки из Frameworks, включая их зависимости. В отчёте указаны их пути в порядке импорта. Дубликат нужной записи и превышение лимита теперь диагностируются отдельно. Тест Many вызывает 13 функций из разных библиотек и пропускает 10 лишних фреймворков.
 
 Лимит 512 МиБ для архива снят. MachPocket копирует IPA в кэш блоками по 256 КиБ и оставляет резерв 128 МиБ. Для файла размером 1 ГиБ понадобится около 1,13 ГиБ свободного места. Копирование можно отменить. При сохранении в библиотеку временная копия становится постоянной.
 
@@ -40,7 +48,7 @@ MachPocket читает команды LC_LOAD_DYLIB основного ARM64-ф
 
 ## Что запускается
 
-| Возможность | Поддержка в 0.4.2 |
+| Возможность | Поддержка в 0.5.0 |
 | --- | --- |
 | Исполняемый файл | ARM64 Mach-O PIE для iOS с LC_MAIN, тонкий или Fat32/Fat64, до 64 МиБ на срез ARM64 |
 | IPA | По свободному месту, до 100 000 записей, один пакет .app. Имя программы из CFBundleExecutable, при отсутствии — имя папки без .app |
@@ -49,8 +57,10 @@ MachPocket читает команды LC_LOAD_DYLIB основного ARM64-ф
 | ARC | Часть операций retain, release, storeStrong и возврата объектов. Память пула из 4096 объектов освобождается только при выходе из процесса |
 | Foundation | Строки UTF-8, ASCII и UTF-16, NSNumber для целых чисел, NSLog без подстановок, короткие массивы, словарь с одной парой |
 | Интерфейс | Часть UIApplicationMain, UIWindow и UIViewController. Вертикальный список из подписей, кнопок и изображений. Три встроенных символа и отдельные PNG/JPEG из корня пакета |
-| Библиотека | До 64 напрямую импортируемых файлов dylib и бинарников .framework из Frameworks через @rpath, по 8 МиБ каждый, суммарно до 16 МиБ. Только независимые функции из __text без собственных импортов |
-| Не поддерживается | Swift, полный ARC, weak-ссылки, произвольные цепочки наследования и методы классов из метаданных, полноценные UIKit и Foundation, Metal, Darwin syscalls, arm64e, сториборды, Assets.car, зашифрованные IPA |
+| Библиотека | До 64 прямых и вложенных файлов dylib и бинарников .framework из Frameworks через @rpath, по 8 МиБ каждый, суммарно до 16 МиБ. Экспорт функций из __text, простые сегменты данных и привязка chained fixups без инициализаторов |
+| C++ | Операторы new, delete, new[], delete[] и освобождение с размером. Без исключений и стандартных контейнеров |
+| Swift ABI | Только swift_slowAlloc и swift_slowDealloc. До 16 МиБ на выделение |
+| Не поддерживается | Полная среда Swift, полный ARC, weak-ссылки, произвольные цепочки наследования и методы классов из метаданных, полноценные UIKit и Foundation, Metal, Darwin syscalls, arm64e, сториборды, Assets.car, зашифрованные IPA |
 
 Проверка перед запуском читает заголовок и зависимости. Успешная проверка не гарантирует, что все символы и методы реализованы. Ориентируйтесь на исходники примеров при подготовке собственных программ.
 

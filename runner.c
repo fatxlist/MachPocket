@@ -27,11 +27,12 @@ struct segment { u64 addr, size, offset, bytes; unsigned prot; };
 #define LIMIT (64u<<20)
 static int fits(u64 off,u64 len,u64 n) { return off<=n && len<=n-off; }
 
+#include "runtime.h"
 #include "dylib.h"
 #include "metadata.h"
 
 // Import format DYLD_CHAINED_IMPORT and pointers DYLD_CHAINED_PTR_64 / 64_OFFSET.
-static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, unsigned count, unsigned imports) {
+static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, unsigned count, const Imports *imports, u64 base, u64 extent) {
     if(n<28 || word(f) || word(f+20)!=1 || word(f+24)) return 0;
     u64 st=word(f+4), im=word(f+8), names=word(f+12), total=word(f+16);
     if(!fits(st,4+4*count,n) || word(f+st)!=count || !fits(im,total*4,n) || names>n) return 0;
@@ -43,31 +44,32 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
         const byte *s=f+pos;
         unsigned page=half(s+4), fmt=half(s+6), pages=half(s+20);
         if((fmt!=2 && fmt!=6) || (page!=4096 && page!=16384) ||
-           !fits(pos,22+pages*2,n) || wide(s+8)!=seg[i].addr-BASE) return 0;
+           !fits(pos,22+pages*2,n) || wide(s+8)!=seg[i].addr-base) return 0;
         for(unsigned j=0;j<pages;j++){
             unsigned off=half(s+22+2*j);
             if(off==65535) continue;
             for(;;){
                 u64 slot=(u64)j*page+off;
                 if((off&3) || off>page-8 || !fits(slot,8,seg[i].bytes)) return 0;
-                byte *p=mem+(seg[i].addr-BASE)+slot;
+                byte *p=mem+(seg[i].addr-base)+slot;
                 u64 raw=wide(p), value;
                 if(raw>>63){
                     u64 id=raw&0xffffff;
                     if(id>=total || ((raw>>24)&255)) return 0;
                     u32 imp=word(f+im+id*4);
                     u64 name=names+(imp>>9);
-                    if(!(imp&255) || (imp&511)>imports || name>=n || !memchr(f+name,0,n-name)) return 0;
+                    if(!(imp&255) || (imp&255)>imports->count || name>=n || !memchr(f+name,0,n-name)) return 0;
                     const char *sym=(const char*)f+name;
-                    Library *lib=by_ordinal[imp&255];
-                    value=lib?library_symbol(lib,sym):resolve(sym);
-                    if(!value){
-                        snprintf(output,sizeof output,"Не поддерживается символ %.180s",sym);
+                    const char *path=imports->path[imp&255];
+                    Library *lib=library_lookup(path);
+                    value=lib?library_symbol(lib,sym):runtime_symbol(path,sym);
+                    if(!value && !(imp&256)){
+                        snprintf(output,sizeof output,"Не поддерживается символ %.180s (%.180s)",sym,path);
                         return 0;
                     }
                 } else {
-                    u64 target=(raw&0xfffffffffULL)-(fmt==2?BASE:0);
-                    if(target>=LIMIT || ((raw>>36)&255)) return 0;
+                    u64 target=(raw&0xfffffffffULL)-(fmt==2?base:0);
+                    if(target>=extent || ((raw>>36)&255)) return 0;
                     value=(uintptr_t)(mem+target);
                 }
                 memcpy(p,&value,8);
@@ -88,7 +90,8 @@ static const char *run(const byte *b,size_t n,char *arg) {
        word(b+12)!=2 || !(word(b+24)&0x200000)) return "Нужен тонкий ARM64 Mach-O PIE для iOS.";
     u32 commands=word(b+16);
     u64 end=32ULL+word(b+20), pos=32, entry=0, fix=0, len=0, high=BASE;
-    int ios=0, encrypted=0, unsupported=0, lib=0;
+    int ios=0, encrypted=0, unsupported=0;
+    Imports imports={0};
     struct segment seg[32];
     unsigned count=0;
     const char *bad="Повреждённая или неподдерживаемая структура Mach-O.";
@@ -132,23 +135,14 @@ static const char *run(const byte *b,size_t n,char *arg) {
             fix=word(p+8); len=word(p+12);
             if(!fix || !fits(fix,len,n)) return bad;
             break;
-        case 12: {
+        case 12: case 0x80000018: {
             if(size<24) return bad;
             u32 name=word(p+8);
             if(name>=size || !memchr(p+name,0,size-name)) return bad;
             const char *path=(const char*)p+name;
-            ++lib;
-            if(lib>MAX_ORDINAL) return bad;
-            if(!strncmp(path,"@rpath/",7)){
-                for(unsigned j=0;j<library_count;j++)
-                    if(!strcmp(path,libraries[j].name)) by_ordinal[lib]=&libraries[j];
-                if(!by_ordinal[lib]) return "Встроенная библиотека не найдена по LC_ID_DYLIB.";
-                break;
-            }
-            if((strcmp(path,"/usr/lib/libSystem.B.dylib") &&
-                strcmp(path,"/usr/lib/libobjc.A.dylib") &&
-                strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") &&
-                strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit"))) unsupported=1;
+            if(imports.count>=MAX_ORDINAL) return bad;
+            imports.path[++imports.count]=path;
+            if(cmd==12 && !library_lookup(path) && !system_path(path)) unsupported=1;
             break;
         }
         case 0x80000022:
@@ -160,7 +154,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         }
     }
     if(encrypted) return "Зашифрованный файл. Нужна собственная незашифрованная сборка.";
-    if(unsupported) return "Нужны системные библиотеки или функции iOS. Доступна лишь часть UIKit и Foundation, без Swift.";
+    if(unsupported) return "Нужны системные библиотеки или функции iOS. Доступна лишь часть UIKit, Foundation и функций Swift.";
     if(!ios || pos!=end || entry<end || (entry&3)) return bad;
     int valid=0;
     for(unsigned i=0;i<count;i++)
@@ -176,7 +170,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         if(mprotect(dst,s.size,PROT_READ|PROT_WRITE)) goto done;
         memcpy(dst,b+s.offset,s.bytes);
     }
-    if(fix && !link_image(mem,b+fix,len,seg,count,lib)){
+    if(fix && !link_image(mem,b+fix,len,seg,count,&imports,BASE,LIMIT)){
         result=output[0]?output:"Не поддерживается импорт или формат привязки dyld.";
         goto done;
     }
