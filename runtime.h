@@ -23,7 +23,7 @@ static void guest_once(intptr_t *token,void (*fn)(void *),void *context){
     if(*token==-1) return;
     if(*token || !fn){
         bridge_error=1;
-        snprintf(method_error,sizeof method_error,"Некорректный или повторный вход в swift_once.");
+        snprintf(method_error,sizeof method_error,"Invalid or re-entrant call to swift_once.");
         return;
     }
     *token=1;
@@ -35,7 +35,7 @@ static GuestVersion guest_version(void){return (GuestVersion){15,0,0};}
 static Object *error_hold(Object *o){
     if(o && !owned(o)){
         bridge_error=1;
-        snprintf(method_error,sizeof method_error,"Не поддерживается нативный объект Swift.");
+        snprintf(method_error,sizeof method_error,"Unsupported native Swift object.");
         return NULL;
     }
     return retain(o);

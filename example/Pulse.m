@@ -81,13 +81,13 @@ static signed char launch(id self,SEL cmd,id app,id options) {
                     [UIImage systemImageNamed:str("star.fill")],
                     [UIImage systemImageNamed:str("bolt.fill")]};
     icons=[NSArray arrayWithObjects:symbols count:3];
-    NSDictionary *names=[NSDictionary dictionaryWithObject:str("Ещё один") forKey:str("next")];
+    NSDictionary *names=[NSDictionary dictionaryWithObject:str("One more") forKey:str("next")];
     NSString *title=[names objectForKey:str("next")];
     if ([title length]!=8 || [icons count]!=3) return 0;
     UIButton *plus=[UIButton new], *zero=[UIButton new];
     [plus setTitle:title forState:0];
     [plus addTarget:owner action:@selector(advance:) forControlEvents:64];
-    [zero setTitle:str("Сбросить") forState:0];
+    [zero setTitle:str("Reset") forState:0];
     [zero addTarget:owner action:@selector(reset:) forControlEvents:64];
     refresh();
     [[controller view] addSubview:icon];

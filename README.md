@@ -9,110 +9,110 @@
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Скачать APK](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/MachPocket-0.7.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/MachPocket-0.7.0.sha256) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/MachPocket-0.7.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/MachPocket-0.7.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
 
-## Потоковая загрузка библиотек
+## Streaming library loading
 
-[Скачать Atlas.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/Atlas.ipa) · [Код теста](tests/Atlas.c) · [Сборка библиотеки](tests/runtime.sh)
+[Download Atlas.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/Atlas.ipa) · [Test source](tests/Atlas.c) · [Library build](tests/runtime.sh)
 
-Выберите Atlas.ipa и нажмите «Запустить». Ожидаются строки `Atlas 🌍` и `main → 70`. Тест читает оба конца секции размером 40 МиБ, преобразует строку CoreFoundation и проверяет пиксели после заливки, наложения цветов и очистки прямоугольника. Изображение остаётся в памяти.
+Pick Atlas.ipa and tap Run. Expected output: `Atlas 🌍` and `main → 70`. The test reads both ends of a 40 MiB section, converts a CoreFoundation string, and checks pixel values after fill, alpha blending, and rectangle clearing. The bitmap stays in memory.
 
-При импорте MachPocket проверяет заголовки библиотек и сохраняет смещения ARM64. При запуске он читает выбранные срезы блоками по 128 КиБ. Пакеты до 32 МиБ передаются через SharedMemory. Для более крупных пакетов на диске нужно дополнительное место под распакованные срезы и основной файл. Изолированный процесс получает дескриптор только для чтения и отображает данные в память. JNI работает с этим буфером напрямую.
+During import, MachPocket checks library headers and records ARM64 slice offsets. At launch, it streams the selected slices in 128 KiB chunks. Payloads up to 32 MiB go through SharedMemory. Larger payloads need extra disk space for the unpacked slices and the main binary. The isolated worker receives a read-only file descriptor and maps the data into memory. JNI reads that buffer directly.
 
-Суммарный предел для срезов библиотек составляет 1 ГиБ. Нативный загрузчик отдельно ограничивает диапазоны кода и данных библиотек до 128 МиБ суммарно. Он копирует эти сегменты в собственную память для привязки и выставления прав страниц. Поддержка крупных файлов не гарантирует совместимость с системными API.
+The total limit for library slices is 1 GiB. The native loader separately caps total library code and data ranges at 128 MiB, copying those segments into its own memory for binding and page protection. Large-file support does not guarantee system API compatibility.
 
-## Проверка Swift ABI и строк JavaScriptCore
+## Swift ABI and JavaScriptCore string checks
 
-[Скачать Wire.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/c8d0906c177fd50e3e9e516d72a368c51f7c1725/v0.6.0/Wire.ipa) · [Исходный код](tests/runtime.sh)
+[Download Wire.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/c8d0906c177fd50e3e9e516d72a368c51f7c1725/v0.6.0/Wire.ipa) · [Source](tests/runtime.sh)
 
-Выберите Wire.ipa и нажмите «Запустить». Ожидается `main → 60`. Тест на C вызывает функции Swift ABI, проверяет однократную инициализацию и преобразует строку «Я🚀» между UTF-8 и UTF-16. Для проверки версии ОС используется фиксированный профиль iOS 15.0.0. Это значение не гарантирует наличия системных API.
+Pick Wire.ipa and tap Run. Expected output: `main → 60`. This C test calls Swift ABI functions, verifies one-time initialization, and converts the string `Я🚀` between UTF-8 and UTF-16. OS version checks report a fixed iOS 15.0.0 profile. That value does not imply system APIs are present.
 
-В отчёте MachPocket показывает число записей JavaScriptCore в поддерживаемой таблице chained imports. Ноль означает отсутствие прямых записей для этой библиотеки в данной таблице. Возможны динамические обращения или вызовы из других библиотек.
+In the report, MachPocket counts JavaScriptCore entries in the supported chained imports table. Zero means there are no direct entries for that library in that table; dynamic lookups or calls through other libraries may still exist.
 
-Для каждой проверяемой dylib загрузчик читает заголовок и до 1 МиБ команд выбранного среза ARM64. В случае ошибки отчёт перечисляет все нераспознанные зависимости этой библиотеки.
+For each checked dylib, the loader reads the header and up to 1 MiB of load commands from the selected ARM64 slice. On failure, the report lists every unrecognized dependency of that library.
 
-## Вложенные библиотеки и необязательные импорты
+## Nested libraries and weak imports
 
-[Скачать Runtime.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/Runtime.ipa) · [Исходный код теста](tests/runtime.sh)
+[Download Runtime.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/Runtime.ipa) · [Test source](tests/runtime.sh)
 
-Откройте Runtime.ipa и выберите запуск. Ожидается `main → 42`. Тест на C++ вызывает две функции Swift ABI для работы с памятью. Библиотека Mid вызывает Leaf. Программа проверяет указатель на отсутствующую необязательную функцию перед вызовом. Для обязательного символа загрузчик возвращает ошибку, если реализации нет.
+Open Runtime.ipa and choose Run. Expected output: `main → 42`. This C++ test calls two Swift ABI allocation functions. The Mid library calls Leaf. The program checks the pointer to a missing weak symbol before calling it. For a required symbol, the loader returns an error when no implementation exists.
 
-Отчёт перечисляет обязательные и необязательные зависимости отдельно и показывает до четырёх примеров символов на библиотеку из таблицы chained imports. Статическая проверка не гарантирует запуск.
+The report lists required and weak dependencies separately and shows up to four sample symbols per library from the chained imports table. Static inspection does not guarantee the program will run.
 
-## Импорт больших IPA
+## Large IPA imports
 
-MachPocket читает команды LC_LOAD_DYLIB основного ARM64-файла и распаковывает нужные библиотеки из Frameworks, включая их зависимости. В отчёте указаны их пути в порядке импорта. Дубликат нужной записи и превышение лимита теперь диагностируются отдельно. Тест Many вызывает 13 функций из разных библиотек и пропускает 10 лишних фреймворков.
+MachPocket reads `LC_LOAD_DYLIB` commands from the main ARM64 binary and unpacks the needed libraries from `Frameworks`, including their dependencies. The report lists their paths in import order. Duplicate required entries and limit overflows are diagnosed separately. The Many test calls 13 functions from separate libraries and skips 10 unused frameworks.
 
-Лимит 512 МиБ для архива снят. MachPocket копирует IPA в кэш блоками по 256 КиБ и оставляет резерв 128 МиБ. Для файла размером 1 ГиБ понадобится около 1,13 ГиБ свободного места. Копирование можно отменить. При сохранении в библиотеку временная копия становится постоянной.
+The 512 MiB archive limit is gone. MachPocket copies the IPA into cache in 256 KiB chunks while keeping a 128 MiB reserve. A 1 GiB file needs about 1.13 GiB of free space. Copying can be canceled. Saving to the library turns the temporary copy into a permanent one.
 
-Лимит основной программы относится к выбранному срезу ARM64 и составляет 64 МиБ. Если файл не запускается, нажмите «Сохранить отчёт». Тест импорта с ресурсом 513 МиБ выполняется в CI с ограничением Java 48 МиБ.
+The main executable limit applies to the selected ARM64 slice and is 64 MiB. If a file fails to launch, tap **Save report**. The import test with a 513 MiB asset runs in CI with a 48 MiB Java heap cap.
 
-## Примеры версии 0.4
+## Examples in 0.4
 
-Новый пример [Score](example/Score.m) использует два класса Objective-C, объявленные через `@implementation`. Их описание и адреса методов загрузчик читает из Mach-O. Счётчик хранится в поле объекта. Для сложения и вычитания программа вызывает разные библиотеки из IPA.
+The [Score](example/Score.m) example defines two Objective-C classes via `@implementation`. The loader reads their metadata and method addresses from Mach-O. The counter lives in an instance variable. Addition and subtraction call separate libraries inside the IPA.
 
-**[Скачать Score.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/bd772c7472f8ef9f06b3402cdefc7d6b2637ced1/v0.4.0/Score.ipa)** · [Чтение классов](metadata.h) · [Привязка библиотек](dylib.h)
+**[Download Score.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/bd772c7472f8ef9f06b2637ced1/v0.4.0/Score.ipa)** · [Class metadata reader](metadata.h) · [Library binder](dylib.h)
 
-## Первый запуск
+## First run
 
-1. Скачайте APK по ссылке выше. Он подписан тем же ключом, что и первая локальная версия 0.1.
-2. Установите APK на Android 10 или новее с ARM64. Все пять примера уже встроены в приложение.
-3. Запустите **Score**. Дважды нажмите «+ 1», один раз «− 1», затем «Обнулить». Ожидается последовательность 0 → 1 → 2 → 1 → 0. На нуле кнопка уменьшения должна стать неактивной.
-4. Откройте **Pulse**. Нажмите «Ещё один» дважды. Сердце сменится звездой, затем молнией. Счётчик покажет 002. «Сбросить» возвращает сердце и 000.
-5. Закройте окно и запустите **Orbit**. Программа построит фрактал Мандельброта. Введите 4 в поле аргумента и повторите запуск для увеличения.
-6. Откройте «Ещё 2 примера» и запустите **Hello World**. Это [исходник Майка Донаги](https://github.com/leachim6/hello-world/blob/a152253b102999bf31988fef077101022e2ad1a5/o/Objective%20C.m) без изменений, собранный для ARM64 iOS с минимальным заголовком Foundation. Ожидается строка `Hello World` и код 0. [Лицензия MIT](example/hello/LICENSE).
-7. Скачайте [Linked.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/bd772c7472f8ef9f06b3402cdefc7d6b2637ced1/v0.4.0/Linked.ipa), нажмите **Выбрать IPA или Mach-O** и **Сохранить**. Откройте Linked из библиотеки. В Info.plist указано имя Compute. Эта программа вызывает функцию из Scale.dylib и возвращает `main → 42`. Крестик рядом с названием удаляет только сохранённую копию.
+1. Download the APK from the link above. It is signed with the same key as the initial local 0.1 build.
+2. Install the APK on Android 10 or newer (ARM64). All five examples are bundled in the app.
+3. Launch **Score**. Tap `+ 1` twice, `− 1` once, then `Reset`. Expected sequence: 0 → 1 → 2 → 1 → 0. At zero, the decrement button should be disabled.
+4. Open **Pulse**. Tap `One more` twice. The heart changes to a star, then a bolt. The counter shows `002`. `Reset` returns to the heart and `000`.
+5. Close the window and launch **Orbit**. It renders a Mandelbrot fractal. Enter `4` in the argument field and run again to zoom in.
+6. Open `2 more examples` and launch **Hello World**. This is [Mike Donaghy's source](https://github.com/leachim6/hello-world/blob/a152253b102999bf31988fef077101022e2ad1a5/o/Objective%20C.m) unchanged, built for ARM64 iOS with a minimal Foundation header. Expected output: `Hello World` and exit code 0. [MIT License](example/hello/LICENSE).
+7. Download [Linked.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/bd772c7472f8ef9f06b2637ced1/v0.4.0/Linked.ipa), tap **Pick IPA or Mach-O**, then **Save**. Open Linked from the library. Its `Info.plist` sets the name to Compute. It calls a function in `Scale.dylib` and returns `main → 42`. The close button next to the name removes only the saved copy.
 
 > [!IMPORTANT]
-> CI создаёт новый отладочный ключ при каждой сборке. Android разрешает обновление поверх старого APK только при совпадении сертификатов. Для регулярных локальных обновлений сохраните свой файл ключа вне Git.
+> CI generates a fresh debug key on every build. Android only allows installing an update over an existing APK when the certificates match. For regular local updates, keep your keystore outside Git.
 
-## Что запускается
+## What runs
 
-| Возможность | Поддержка в 0.7.0 |
+| Feature | Support in 0.7.0 |
 | --- | --- |
-| Исполняемый файл | ARM64 Mach-O PIE для iOS с LC_MAIN, тонкий или Fat32/Fat64, до 64 МиБ на срез ARM64 |
-| IPA | По свободному месту, до 100 000 записей, один пакет .app. Имя программы из CFBundleExecutable, при отсутствии — имя папки без .app |
-| Консоль | `puts`, `strlen`, `strcmp`, один аргумент, до 16 КиБ вывода |
-| Objective-C | Отдельные вызовы objc_msgSend, создание класса и регистрация обработчика через class_addMethod. До 16 прямых подклассов NSObject и 16 методов экземпляра на класс, размер экземпляра до 256 байт |
-| ARC | Часть операций retain, release, storeStrong и возврата объектов. Память пула из 4096 объектов освобождается только при выходе из процесса |
-| Foundation | Строки UTF-8, ASCII и UTF-16, NSNumber для целых чисел, NSLog без подстановок, короткие массивы, словарь с одной парой |
-| Интерфейс | Часть UIApplicationMain, UIWindow и UIViewController. Вертикальный список из подписей, кнопок и изображений. Три встроенных символа и отдельные PNG/JPEG из корня пакета |
-| Библиотека | До 64 прямых и вложенных файлов dylib и бинарников .framework из Frameworks через @rpath, суммарно до 1 ГиБ входных срезов и до 128 МиБ кода и данных. Экспорт функций из __text, простые сегменты данных и привязка chained fixups без инициализаторов |
-| C++ | Операторы new, delete, new[], delete[] и освобождение с размером. Без исключений и стандартных контейнеров |
-| Swift ABI | swift_slowAlloc и swift_slowDealloc до 16 МиБ на выделение, swift_once для последовательных вызовов, запрос версии ОС. swift_retain, swift_release, swift_errorRetain и swift_errorRelease только для nil и объектов MachPocket |
-| CoreFoundation | Короткие строки UTF-8 до 255 байт, длина в единицах UTF-16, удержание и освобождение объектов MachPocket |
-| CoreGraphics | DeviceRGB, контекст RGBA8 до 16 МиБ с предварительным умножением на альфа-канал, заливка и очистка прямоугольников без сглаживания. Без Metal |
-| JavaScriptCore | 10 функций JSString для создания, сравнения, преобразования и управления временем жизни строк. Без контекстов и выполнения JavaScript |
-| Не поддерживается | Полная среда Swift, полный ARC, weak-ссылки, произвольные цепочки наследования и методы классов из метаданных, полноценные UIKit и Foundation, Metal, Darwin syscalls, arm64e, сториборды, Assets.car, зашифрованные IPA |
+| Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
+| IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
+| Console | `puts`, `strlen`, `strcmp`, one argument, up to 16 KiB of output |
+| Objective-C | Selected `objc_msgSend` calls, class creation and handler registration via `class_addMethod`. Up to 16 direct `NSObject` subclasses and 16 instance methods per class; instance size up to 256 bytes |
+| ARC | Partial `retain`, `release`, `storeStrong`, and return-value operations. The 4096-object pool is freed only when the worker exits |
+| Foundation | UTF-8, ASCII, and UTF-16 strings, integer `NSNumber`, `NSLog` without format specifiers, short arrays, single-entry dictionary |
+| UI | Subset of `UIApplicationMain`, `UIWindow`, and `UIViewController`. Vertical stack of labels, buttons, and images. Three built-in symbols and standalone PNG/JPEG files from the bundle root |
+| Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
+| C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |
+| Swift ABI | `swift_slowAlloc` and `swift_slowDealloc` up to 16 MiB per allocation, serial `swift_once`, OS version query. `swift_retain`, `swift_release`, `swift_errorRetain`, and `swift_errorRelease` only for `nil` and MachPocket objects |
+| CoreFoundation | Short UTF-8 strings up to 255 bytes, UTF-16 length, retain and release for MachPocket objects |
+| CoreGraphics | DeviceRGB, premultiplied RGBA8 context up to 16 MiB, unantialiased rectangle fill and clear. No Metal |
+| JavaScriptCore | 10 `JSString` functions for creation, comparison, conversion, and lifetime management. No JS contexts or execution |
+| Unsupported | Full Swift runtime, full ARC, weak references, arbitrary inheritance chains and class methods from metadata, full UIKit and Foundation, Metal, Darwin syscalls, `arm64e`, storyboards, `Assets.car`, encrypted IPAs |
 
-Проверка перед запуском читает заголовок и зависимости. Успешная проверка не гарантирует, что все символы и методы реализованы. Ориентируйтесь на исходники примеров при подготовке собственных программ.
+Preflight inspection reads headers and dependencies. Passing inspection does not guarantee that every symbol or method is implemented. Use the example sources as a reference when building your own programs.
 
-## Как это работает
+## How it works
 
-- [PackageFile](src/PackageFile.java) читает файл без распаковки путей на диск. [Compatibility](src/Compatibility.java) проверяет архитектуру, шифрование, точку входа и зависимости.
-- [Session](src/Session.java) передаёт образ через общую память или временный файл в [отдельный процесс](src/Worker.java). На один вызов отводится четыре секунды.
-- [Загрузчик](runner.c) размещает сегменты в памяти, обрабатывает часть chained fixups и вызывает main. Базовый адрес образа — 0x100000000, выравнивание сегментов — 16 КиБ, предел образа — 64 МиБ.
-- [Мост Objective-C](bridge.h) переводит поддерживаемые сообщения в описание окна. Android рисует элементы и возвращает индекс кнопки. Обработчик внутри Mach-O меняет состояние, затем Android обновляет окно. Объекты живут до закрытия сеанса.
+- [PackageFile](src/PackageFile.java) reads the package without extracting arbitrary paths to disk. [Compatibility](src/Compatibility.java) checks architecture, encryption, entry point, and dependencies.
+- [Session](src/Session.java) passes the image via shared memory or a temporary file to an [isolated worker](src/Worker.java). Each call has a 4-second execution limit.
+- [Runner](runner.c) maps segments into memory, processes supported chained fixups, and calls `main`. Image base address is `0x100000000`, segment alignment is 16 KiB, and image limit is 64 MiB.
+- [Objective-C bridge](bridge.h) translates supported messages into a window snapshot. Android renders the views and sends back the tapped button index. The Mach-O handler updates state, and Android redraws the window. Objects live until the session closes.
 
 > [!WARNING]
-> Запускайте только доверенные сборки. MachPocket выполняет машинный код без проверки подписи. Изоляция процесса не гарантирует безопасность вредоносных файлов. Приложение не запрашивает сеть и доступ ко всему хранилищу.
+> Run only trusted builds. MachPocket executes native code without signature verification. Process isolation does not guarantee safety against malicious files. The app requests neither network access nor all-files storage permission.
 
-## Сборка
+## Building
 
-Linux x64, JDK 21, Android SDK Platform 37.0, Build Tools 37.0.0, NDK r29, Clang и ld64.lld 18 или 19, Python 3 и zip. Задайте ANDROID_HOME и ANDROID_NDK_HOME.
+Linux x64, JDK 21, Android SDK Platform 37.0, Build Tools 37.0.0, NDK r29, Clang and `ld64.lld` 18 or 19, Python 3, and `zip`. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`.
 
 ```bash
 CLANG=clang-18 LD64=ld64.lld-18 bash build.sh
 ```
 
-Результаты находятся в `build/MachPocket.apk` и `build/assets/`. Локальный ключ создаётся в `build/debug.jks`. Не добавляйте его в репозиторий. Для среды без NDK предусмотрен режим CROSS_GCC для GNU ARM64 с совместимыми импортами libc.
+Outputs are written to `build/MachPocket.apk` and `build/assets/`. A local debug keystore is generated at `build/debug.jks`; do not commit it. For environments without NDK, a `CROSS_GCC` mode supports GNU ARM64 with compatible libc imports.
 
-[GitHub Actions](.github/workflows/apk.yml) собирает APK, проверяет подпись и запускает тесты Java и ARM64 под QEMU. Тесты проверяют импорт пакетов, выбор среза, вывод Orbit и Hello World, привязку Scale.dylib и обработку нажатий в Pulse и Score. Они не заменяют проверку Android-интерфейса на устройстве.
+[GitHub Actions](.github/workflows/apk.yml) builds the APK, verifies the signature, and runs Java and ARM64 tests under QEMU. Tests cover package import, slice selection, Orbit and Hello World output, `Scale.dylib` binding, and button taps in Pulse and Score. They do not replace testing the Android UI on a device.
 
-## Обратная связь
+## Feedback
 
-После попытки запуска нажмите **Сохранить отчёт**. В файл попадут модель телефона, версия API, сведения о проверке и результат программы. Проверьте текст перед отправкой.
+After a launch attempt, tap **Save report**. The file includes the phone model, API level, inspection details, and program output. Review the text before sharing.
 
-В [Issues](https://github.com/fatxlist/MachPocket/issues) укажите модель телефона, версию Android, номер сборки, действие и текст ошибки. Не публикуйте приватные приложения и личные данные.
+In [Issues](https://github.com/fatxlist/MachPocket/issues), include your phone model, Android version, build number, steps taken, and the error message. Do not post private apps or personal data.
 
-[MIT](LICENSE) · Независимый экспериментальный проект.
+[MIT](LICENSE) · Independent experimental project.

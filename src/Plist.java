@@ -13,7 +13,7 @@ final class Plist {
     private final int width,ref,objects,table;
     private static final Set<String> keys=new HashSet<>(Arrays.asList(
         "CFBundleExecutable","CFBundleName","CFBundleDisplayName","CFBundleIdentifier","CFBundleShortVersionString"));
-    private static IOException invalid(){return new IOException("Повреждён Info.plist.");}
+    private static IOException invalid(){return new IOException("Corrupted Info.plist.");}
     private int number(int p,int n) throws IOException {
         if(p<0 || n<1 || n>8 || p>b.length-n) throw invalid();
         long v=0;

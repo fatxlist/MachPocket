@@ -112,7 +112,7 @@ static int load_library(Library *lib,const byte *b,size_t n){
     }
     static u64 mapped;
     if(lib->extent>(128u<<20)-mapped){
-        snprintf(output,sizeof output,"Исполняемые сегменты библиотек превышают 128 МиБ.");
+        snprintf(output,sizeof output,"Executable library segments exceed 128 MiB.");
         return 0;
     }
     mapped+=lib->extent;
@@ -147,7 +147,7 @@ static int unpack(const byte **data,size_t *size){
         unsigned len=word(b+(multi?12+4*i:8));
         if(!fits(off,len,*size) || len>(1024u<<20)) return 0;
         if(!load_library(&libraries[i],b+off,len)){
-            if(!output[0]) snprintf(output,sizeof output,"Библиотека №%u из %u не поддерживается (см. список в отчёте).",i+1,count);
+            if(!output[0]) snprintf(output,sizeof output,"Library #%u of %u is unsupported (see list in report).",i+1,count);
             return 0;
         }
         for(unsigned j=0;j<i;j++) if(!strcmp(libraries[i].name,libraries[j].name)) return 0;

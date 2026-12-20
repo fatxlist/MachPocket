@@ -16,7 +16,7 @@ for _ in range(struct.unpack_from("<I",data,16)[0]):
     c,n=struct.unpack_from("<II",data,i)
     commands[c]=i
     i+=n
-assert "Зашифрованный" in run(mutate(commands[44]+16,1))
+assert "Encrypted" in run(mutate(commands[44]+16,1))
 assert "main →" not in run(mutate(commands[0x80000028]+8,0))
 assert "main →" not in run(mutate(commands[0x80000034]+8,0xffffffff))
 assert "UIKit" in run(data.replace(b"libSystem",b"libCustom"))
@@ -26,8 +26,8 @@ result=run(pulse,"x","2","2","3")
 frames=result.split("MPUI1\n")[1:]
 assert len(frames)==4, result
 for frame,(icon,taps) in zip(frames,[("heart","000"),("star","001"),("bolt","002"),("heart","000")]):
-    assert frame.startswith(f"I00 {icon}.fill\nL01 Pulse   /   {taps}\nB02 Ещё один\nB03 Сбросить\n"),frame
-assert "Нет такой кнопки" in run(pulse,"x","9")
+    assert frame.startswith(f"I00 {icon}.fill\nL01 Pulse   /   {taps}\nB02 One more\nB03 Reset\n"),frame
+assert "No such button" in run(pulse,"x","9")
 print("Pulse callbacks passed")
 assert "Hello World\n\nmain → 0" in run(pathlib.Path("build/assets/Hello").read_bytes())
 linked=pathlib.Path("build/Linked").read_bytes()
@@ -48,7 +48,7 @@ result=run(score,"x","3","2","2","3","4")
 frames=result.split("MPUI1\n")[1:]
 assert len(frames)==6,result
 for frame,total in zip(frames,[0,0,1,2,1,0]):
-    assert f"L00 Счёт\nL01 {total}\nB02 + 1\n" in frame
+    assert f"L00 Score\nL01 {total}\nB02 + 1\n" in frame
     assert ("D" if not total else "B")+"03 − 1" in frame
 assert "MPUI1" not in run(score[:-1])
 assert "MPUI1" not in run(score.replace(b"__objc_classlist",b"__not_a_class___"))

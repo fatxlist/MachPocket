@@ -27,10 +27,10 @@ final class Compatibility {
     }
     static String inspect(byte[] data,Set<String> libraries,Set<String> required,boolean dylib) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-        IOException invalid=new IOException("Повреждён заголовок Mach-O.");
+        IOException invalid=new IOException("Corrupted Mach-O header.");
         if(data.length<32 || b.getInt(0)!=0xfeedfacf || b.getInt(4)!=0x100000c ||
            (b.getInt(8)&0xffffff)>1 || b.getInt(12)!=(dylib?6:2) || (!dylib && (b.getInt(24)&0x200000)==0))
-            throw new IOException(dylib?"Нужна библиотека ARM64 Mach-O.":"Нужен один исполняемый ARM64 Mach-O PIE. Срезы arm64e не поддерживаются.");
+            throw new IOException(dylib?"An ARM64 Mach-O library is required.":"A single ARM64 Mach-O PIE executable is required. arm64e slices are unsupported.");
         int end=32+b.getInt(20),n=b.getInt(16),p=32;
         if(end<32 || end>data.length || n<1 || n>1024) throw invalid;
         int fix=0,fixSize=0;
@@ -56,7 +56,7 @@ final class Compatibility {
                 String path=new String(data,p+off,j-off,StandardCharsets.UTF_8);
                 String name=path.substring(path.lastIndexOf('/')+1);
                 ordinals.add(name);
-                if(cmd==0x8000001f) missing.add(name+" (реэкспорт)");
+                if(cmd==0x8000001f) missing.add(name+" (re-export)");
                 else if(!LIBS.contains(path) && !libraries.contains(path)){
                     if(cmd==0x80000018) weak.add(name);
                     else missing.add(name);
@@ -69,17 +69,17 @@ final class Compatibility {
             p+=len;
         }
         if(p!=end) throw invalid;
-        if(encrypted) throw new IOException("Файл зашифрован. Выберите собственную незашифрованную сборку.");
-        if(dylib && !ios) throw new IOException("Библиотека не для iOS.");
-        if(!ios || (!dylib && !main)) throw new IOException("Не найдена точка входа LC_MAIN для iOS.");
-        String optional=weak.isEmpty()?"":"\nНеобязательные без реализации: "+
+        if(encrypted) throw new IOException("Encrypted file. Pick your own unencrypted build.");
+        if(dylib && !ios) throw new IOException("Library is not built for iOS.");
+        if(!ios || (!dylib && !main)) throw new IOException("Missing LC_MAIN entry point for iOS.");
+        String optional=weak.isEmpty()?"":"\nUnimplemented weak imports: "+
             String.join(", ",weak);
         String symbols=imports(b,fix,fixSize,ordinals);
-        if(!missing.isEmpty()) throw new IOException("Не поддерживаются обязательные зависимости ("+missing.size()+")\n"+
-                String.join(", ",missing)+optional+"\nРаспознаны: "+String.join(", ",libs)+symbols);
-        return "ARM64  ·  iOS  ·  "+((data.length+1023)/1024)+" КиБ\n"+
-            (libs.isEmpty()?"Без динамических библиотек":String.join(", ",libs))+optional+symbols+
-            "\n\nЗаголовок совместим. Поддерживаются только отдельные методы. Подпись не проверяется.";
+        if(!missing.isEmpty()) throw new IOException("Unsupported required dependencies ("+missing.size()+")\n"+
+                String.join(", ",missing)+optional+"\nRecognized: "+String.join(", ",libs)+symbols);
+        return "ARM64  ·  iOS  ·  "+((data.length+1023)/1024)+" KiB\n"+
+            (libs.isEmpty()?"No dynamic libraries":String.join(", ",libs))+optional+symbols+
+            "\n\nHeader is compatible. Only selected methods are supported. Signature is not verified.";
     }
 
     // Diagnostics only. Inspect uncompressed chained imports within the fixup blob.
@@ -96,7 +96,7 @@ final class Compatibility {
             int references=0;
             for(int i=0;i<count;i++)
                 if((b.getInt(start+table+i*step)&(format==3?65535:255))==jsOrdinal) references++;
-            js="\nJavaScriptCore · записей в chained imports: "+references;
+            js="\nJavaScriptCore · chained import entries: "+references;
         }
         Map<String,List<String>> samples=new LinkedHashMap<>();
         for(int i=0;i<Math.min(count,8192) && samples.size()<=16;i++){
@@ -118,6 +118,6 @@ final class Compatibility {
         samples.forEach((name,list)->{
             if(!list.isEmpty()) text.append("\n").append(name).append(" → ").append(String.join(", ",list));
         });
-        return js+(text.length()==0?"":"\nПримеры импортов"+text);
+        return js+(text.length()==0?"":"\nSample imports"+text);
     }
 }

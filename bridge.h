@@ -28,12 +28,12 @@ static int bridge_error;
 static char method_error[384];
 static void reject_method(enum Kind k,const char *sel){
     if(!bridge_error)
-        snprintf(method_error,sizeof method_error,"Не поддерживается метод [%s %.160s]",
+        snprintf(method_error,sizeof method_error,"Unsupported method [%s %.160s]",
                  (unsigned)k<CUSTOM?classes[k]:"custom",sel);
     bridge_error=1;
 }
 static const char *bridge_reason(void){
-    return method_error[0]?method_error:"Не поддерживается вызов Objective-C или исчерпан лимит объектов.";
+    return method_error[0]?method_error:"Unsupported Objective-C call or object limit reached.";
 }
 static Object *registered[16], *root_controller;
 static unsigned class_count;
@@ -166,7 +166,7 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     int literal=wide((const byte*)self)==(uintptr_t)&constant_class;
     if(!literal && !owned(self) && !known_class(self) && self!=application()){
         bridge_error=1;
-        snprintf(method_error,sizeof method_error,"Неизвестный класс Objective-C для %.160s",sel);
+        snprintf(method_error,sizeof method_error,"Unknown Objective-C class for %.160s",sel);
         return 0;
     }
     enum Kind k=literal?STRING:self->kind;
@@ -284,7 +284,7 @@ static const char *snapshot(void){
     used=0; line("MPUI1");
     for(unsigned i=0;i<content()->count;i++){
         Object *o=content()->items[i];
-        if(!o) return "Пустой элемент окна.";
+        if(!o) return "Empty window element.";
         Object *v=o->value;
         if(o->kind==IMAGE_VIEW && v) v=v->value;
         char buf[288];
@@ -295,7 +295,7 @@ static const char *snapshot(void){
     return output;
 }
 static const char *tap(unsigned index){
-    if(!window || !content() || index>=content()->count) return "Нет такой кнопки.";
+    if(!window || !content() || index>=content()->count) return "No such button.";
     Object *button=content()->items[index];
     if(button && button->disabled) return snapshot();
     if(button && button->kind==BUTTON && button->target && button->selector){
@@ -309,5 +309,5 @@ static const char *tap(unsigned index){
             }
         }
     }
-    return "Действие кнопки недоступно.";
+    return "Button action unavailable.";
 }

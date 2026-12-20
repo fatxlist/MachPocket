@@ -64,7 +64,7 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
                     Library *lib=library_lookup(path);
                     value=lib?library_symbol(lib,sym):runtime_symbol(path,sym);
                     if(!value && !(imp&256)){
-                        snprintf(output,sizeof output,"Не поддерживается символ %.180s (%.180s)",sym,path);
+                        snprintf(output,sizeof output,"Unsupported symbol %.180s (%.180s)",sym,path);
                         return 0;
                     }
                 } else {
@@ -84,17 +84,17 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
 
 static const char *run(const byte *b,size_t n,char *arg) {
     used=0; output[0]=0;
-    if(!unpack(&b,&n)) return output[0]?output:"Неподдерживаемая структура dylib или Framework.";
+    if(!unpack(&b,&n)) return output[0]?output:"Unsupported dylib or Framework structure.";
     u64 class_offset=0,class_bytes=0;
     if(n<32 || word(b)!=0xfeedfacf || word(b+4)!=0x100000c || (word(b+8)&0xffffff)>1 ||
-       word(b+12)!=2 || !(word(b+24)&0x200000)) return "Нужен тонкий ARM64 Mach-O PIE для iOS.";
+       word(b+12)!=2 || !(word(b+24)&0x200000)) return "A thin ARM64 Mach-O PIE for iOS is required.";
     u32 commands=word(b+16);
     u64 end=32ULL+word(b+20), pos=32, entry=0, fix=0, len=0, high=BASE;
     int ios=0, encrypted=0, unsupported=0;
     Imports imports={0};
     struct segment seg[32];
     unsigned count=0;
-    const char *bad="Повреждённая или неподдерживаемая структура Mach-O.";
+    const char *bad="Corrupted or unsupported Mach-O structure.";
     if(end>n || commands>1024) return bad;
     for(unsigned i=0;i<commands;i++){
         if(!fits(pos,8,end)) return bad;
@@ -153,16 +153,16 @@ static const char *run(const byte *b,size_t n,char *arg) {
         default: unsupported=1;
         }
     }
-    if(encrypted) return "Зашифрованный файл. Нужна собственная незашифрованная сборка.";
-    if(unsupported) return "Нужны системные библиотеки или функции iOS. Доступна лишь часть UIKit, Foundation и функций Swift.";
+    if(encrypted) return "Encrypted binary. Provide your own unencrypted build.";
+    if(unsupported) return "Requires iOS system libraries or features. Only a subset of UIKit, Foundation, and Swift functions is available.";
     if(!ios || pos!=end || entry<end || (entry&3)) return bad;
     int valid=0;
     for(unsigned i=0;i<count;i++)
         if(seg[i].prot==5 && fits(entry,4,seg[i].bytes)) valid=1;
     if(!valid) return bad;
     byte *mem=mmap(NULL,LIMIT,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    if(mem==MAP_FAILED) return "Недостаточно памяти.";
-    const char *result="Android запретил отображение памяти.";
+    if(mem==MAP_FAILED) return "Out of memory.";
+    const char *result="Android denied memory mapping.";
     for(unsigned i=0;i<count;i++){
         struct segment s=seg[i];
         if(!s.prot) continue;
@@ -171,7 +171,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         memcpy(dst,b+s.offset,s.bytes);
     }
     if(fix && !link_image(mem,b+fix,len,seg,count,&imports,BASE,LIMIT)){
-        result=output[0]?output:"Не поддерживается импорт или формат привязки dyld.";
+        result=output[0]?output:"Unsupported import or dyld binding format.";
         goto done;
     }
     for(unsigned i=0;i<count;i++){
@@ -182,7 +182,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         if(mprotect(dst,s.size,s.prot)) goto done;
     }
     if(class_bytes && !install_classes(mem,seg,count,class_offset,class_bytes)){
-        result="Не поддерживается структура классов Objective-C или сигнатура метода.";
+        result="Unsupported Objective-C class structure or method signature.";
         goto done;
     }
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};

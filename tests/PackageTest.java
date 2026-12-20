@@ -20,7 +20,7 @@ public class PackageTest {
             try { Compatibility.inspect(b); throw new AssertionError(); }
             catch(IOException expected) {}
         }
-        if(Scene.parse("MPUI1\nI00 heart.fill\nL01 Pulse   /   000\nB02 Ещё один\nB03 Сбросить\n")==null ||
+        if(Scene.parse("MPUI1\nI00 heart.fill\nL01 Pulse   /   000\nB02 One more\nB03 Reset\n")==null ||
            Scene.parse("MPUI1\nB09 test\n")!=null || Scene.parse("console")!=null) throw new AssertionError();
         PackageFile linked=PackageFile.open(new File("build/assets/Linked.ipa"));
         if(!"Linked".equals(linked.title) || !"1.0".equals(linked.version) ||
@@ -61,16 +61,16 @@ public class PackageTest {
         Files.write(Paths.get("build/many.bin"),many.payload());
         try {PackageFile.open(new File("build/Duplicate.ipa"));throw new AssertionError();}
         catch(IOException expected){
-            if(!expected.getMessage().contains("Повтор записи в IPA: @rpath/f1.dylib")) throw expected;
+            if(!expected.getMessage().contains("Duplicate entry in IPA: @rpath/f1.dylib")) throw expected;
         }
         PackageFile runtime=PackageFile.open(new File("build/runtime/Runtime.ipa"));
         if(runtime.libraries.size()!=2 || !runtime.libraries.containsKey("@rpath/Leaf.dylib") ||
-           !Compatibility.inspect(runtime.program,runtime.libraries.keySet()).contains("Необязательные без реализации: WidgetKit")) throw new AssertionError();
+           !Compatibility.inspect(runtime.program,runtime.libraries.keySet()).contains("Unimplemented weak imports: WidgetKit")) throw new AssertionError();
         String report=Compatibility.inspect(runtime.program,runtime.libraries.keySet());
         if(!report.contains("_swift_slowAlloc") || !report.contains("__Znwm")) throw new AssertionError(report);
         Files.write(Paths.get("build/runtime.bin"),runtime.payload());
         PackageFile wire=PackageFile.open(new File("build/runtime/Wire.ipa"));
-        if(!Compatibility.inspect(wire.program).contains("JavaScriptCore · записей в chained imports: 10")) throw new AssertionError();
+        if(!Compatibility.inspect(wire.program).contains("JavaScriptCore · chained import entries: 10")) throw new AssertionError();
         try{PackageFile.open(new File("build/runtime/Oversized.ipa"));throw new AssertionError();}
         catch(IOException e){
             if(!e.getMessage().contains("Leaf.dylib") || !e.getMessage().contains("_mid")) throw e;

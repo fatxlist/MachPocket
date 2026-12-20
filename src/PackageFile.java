@@ -36,7 +36,7 @@ final class PackageFile {
         });
     }
     private static void send(WritableByteChannel out,ByteBuffer part) throws IOException {
-        while(part.hasRemaining()) if(out.write(part)<=0) throw new IOException("Ошибка записи пакета.");
+        while(part.hasRemaining()) if(out.write(part)<=0) throw new IOException("Failed to write package.");
     }
     void writePayload(WritableByteChannel out) throws IOException {
         ByteBuffer buf=ByteBuffer.allocate(headerSize());
@@ -55,7 +55,7 @@ final class PackageFile {
         try(ZipFile zip=new ZipFile(file)){
             for(Slice lib:libraries.values()){
                 ZipEntry entry=zip.getEntry(lib.entry);
-                if(entry==null) throw new IOException("Исчезла запись "+lib.entry);
+                if(entry==null) throw new IOException("Missing archive entry: "+lib.entry);
                 try(DataInputStream in=new DataInputStream(zip.getInputStream(entry))){
                     skip(in,lib.offset);
                     for(int left=lib.length;left>0;){
@@ -95,7 +95,7 @@ final class PackageFile {
     }
     private static byte[] image(InputStream source,long length,int max,LibraryHeader target) throws IOException {
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(source,65536))){
-            if(length<32) throw new IOException("Слишком короткий Mach-O: "+length+" Б");
+            if(length<32) throw new IOException("Mach-O file is too short: "+length+" B");
             byte[] head=new byte[32];
             in.readFully(head);
             ByteBuffer b=ByteBuffer.wrap(head);
@@ -103,35 +103,35 @@ final class PackageFile {
             boolean fat=universal(b);
             if(fat){
                 int n=b.getInt(4),step=b.getInt(0)==0xcafebabe?20:32;
-                if(n<1 || n>64 || 8+n*step>length) throw new IOException("Повреждена таблица Fat Mach-O.");
+                if(n<1 || n>64 || 8+n*step>length) throw new IOException("Corrupted Fat Mach-O table.");
                 byte[] table=Arrays.copyOf(head,8+n*step);
                 if(table.length>32) in.readFully(table,32,table.length-32);
                 long[] range=arm(ByteBuffer.wrap(table).order(b.order()),length);
                 long skip=range[0]-Math.max(32,table.length);
-                if(skip<0 || skip>512L*MIB) throw new IOException("Недоступное смещение ARM64: "+range[0]+" Б");
+                if(skip<0 || skip>512L*MIB) throw new IOException("ARM64 slice offset out of range: "+range[0]+" B");
                 skip(in,skip);
                 offset=range[0];
                 length=range[1];
                 in.readFully(head);
             }
             if(target!=null || length>max){
-                String reason="Размер ARM64: "+length+" Б.";
+                String reason="ARM64 size: "+length+" B.";
                 long commands=Integer.toUnsignedLong(ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt(20));
                 if(commands>MIB || commands>length-32)
-                    throw new IOException(reason+" Размер таблицы команд вне допустимых границ.");
+                    throw new IOException(reason+" Load commands table size is out of bounds.");
                 byte[] header=Arrays.copyOf(head,32+(int)commands);
                 in.readFully(header,32,(int)commands);
                 try {
                     if(target==null) Compatibility.inspect(header);
                     else Compatibility.inspect(header,target.available,target.imports,true);
                 } catch(IOException e){throw new IOException(reason+"\n"+e.getMessage(),e);}
-                if(length>max) throw new IOException(reason+" Заголовок ARM64 прочитан. Осталось доступно "+max/MIB+" МиБ.");
+                if(length>max) throw new IOException(reason+" ARM64 header read. Remaining budget: "+max/MIB+" MiB.");
                 target.slice=new Slice(target.entry,offset,(int)length);
                 return header;
             }
             byte[] data=Arrays.copyOf(head,(int)length);
             in.readFully(data,32,data.length-32);
-            if(!fat && in.read()!=-1) throw new IOException("Неверная длина Mach-O.");
+            if(!fat && in.read()!=-1) throw new IOException("Invalid Mach-O length.");
             return data;
         }
     }
@@ -141,7 +141,7 @@ final class PackageFile {
         try(InputStream in=input; ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[32768];
             for(int n;(n=in.read(buf))!=-1;){
-                if(n>limit-out.size()) throw new IOException("Превышен лимит размера файла.");
+                if(n>limit-out.size()) throw new IOException("File size limit exceeded.");
                 out.write(buf,0,n);
             }
             return out.toByteArray();
@@ -156,17 +156,17 @@ final class PackageFile {
     }
     private static long[] arm(ByteBuffer b,long length) throws IOException {
         int n=b.getInt(4), step=b.getInt(0)==0xcafebabe?20:32;
-        if(n<1 || n>64 || 8+n*step>b.capacity()) throw new IOException("Повреждена таблица Fat Mach-O.");
+        if(n<1 || n>64 || 8+n*step>b.capacity()) throw new IOException("Corrupted Fat Mach-O table.");
         for(int i=0;i<n;i++){
             int p=8+i*step;
             if(b.getInt(p)!=0x100000c || (b.getInt(p+4)&0xffffff)>1) continue;
             long off=step==20?Integer.toUnsignedLong(b.getInt(p+8)):b.getLong(p+8);
             long size=step==20?Integer.toUnsignedLong(b.getInt(p+12)):b.getLong(p+16);
             if(off<8+n*step || size<32 || off>length-size)
-                throw new IOException("Повреждён срез ARM64.");
+                throw new IOException("Corrupted ARM64 slice.");
             return new long[]{off,size};
         }
-        throw new IOException("В Fat Mach-O нет обычного ARM64.");
+        throw new IOException("Fat Mach-O has no plain ARM64 slice.");
     }
     static byte[] slice(byte[] raw) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(raw);
@@ -191,13 +191,13 @@ final class PackageFile {
             byte[] buf=new byte[256*1024];
             try(OutputStream out=new FileOutputStream(tmp)){
                 for(int n;(n=in.read(buf))!=-1;){
-                    if(Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Импорт отменён.");
+                    if(Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Import canceled.");
                     if(copied>=nextCheck){
                         long free=tmp.getUsableSpace();
                         long need=Math.max(n,expected-copied);
                         if(need>free-128L*MIB)
-                            throw new IOException("Недостаточно места для копии. Свободно "+free/MIB+
-                                " МиБ, резерв 128 МиБ. Скопировано "+copied/MIB+" МиБ.");
+                            throw new IOException("Not enough space for copy. Free: "+free/MIB+
+                                " MiB, reserve: 128 MiB. Copied: "+copied/MIB+" MiB.");
                         nextCheck=copied+4L*MIB;
                         progress.update(copied);
                     }
@@ -221,32 +221,32 @@ final class PackageFile {
             if(!zip){app.program=image(in,file.length(),MAX);return app;}
         }
         try(ZipFile z=new ZipFile(file)){
-            if(z.size()>100000) throw new IOException("Слишком много записей в IPA.");
+            if(z.size()>100000) throw new IOException("Too many entries in IPA.");
             String folder=null;
             Enumeration<? extends ZipEntry> entries=z.entries();
             while(entries.hasMoreElements()){
                 String[] parts=entries.nextElement().getName().split("/",4);
                 if(parts.length<3 || !parts[0].equals("Payload") || !parts[1].endsWith(".app")) continue;
-                if(folder!=null && !parts[1].equals(folder)) throw new IOException("Несколько пакетов .app.");
+                if(folder!=null && !parts[1].equals(folder)) throw new IOException("Multiple .app bundles in IPA.");
                 folder=parts[1];
             }
-            if(folder==null) throw new IOException("В IPA нет Payload/*.app.");
+            if(folder==null) throw new IOException("IPA contains no Payload/*.app.");
             app.prefix="Payload/"+folder+"/";
             String base=folder.substring(0,folder.length()-4);
             ZipEntry info=z.getEntry(app.prefix+"Info.plist");
             Map<String,String> meta=info==null?Collections.emptyMap():Plist.parse(read(z.getInputStream(info),512*1024));
             String exec=meta.getOrDefault("CFBundleExecutable",base);
-            if(!simple(exec)) throw new IOException("Недопустимый CFBundleExecutable.");
+            if(!simple(exec)) throw new IOException("Invalid CFBundleExecutable.");
             app.title=meta.getOrDefault("CFBundleDisplayName",meta.getOrDefault("CFBundleName",base));
             app.bundle=meta.getOrDefault("CFBundleIdentifier","");
             app.version=meta.getOrDefault("CFBundleShortVersionString","");
             ZipEntry image=z.getEntry(app.prefix+exec);
-            if(image==null || image.isDirectory()) throw new IOException("В IPA не найден исполняемый файл "+exec);
+            if(image==null || image.isDirectory()) throw new IOException("Executable not found in IPA: "+exec);
             try {
                 app.program=image(z.getInputStream(image),image.getSize(),MAX);
             } catch(IOException e){
                 throw new IOException(app.title+" "+app.version+"\n"+app.bundle+"\n"+
-                    "Файл: "+exec+" · "+image.getSize()+" Б\n"+e.getMessage(),e);
+                    "File: "+exec+" · "+image.getSize()+" B\n"+e.getMessage(),e);
             }
             Map<String,ZipEntry> available=new HashMap<>();
             Set<String> duplicates=new HashSet<>();
@@ -267,9 +267,9 @@ final class PackageFile {
             try {
                 String mainDetails=Compatibility.inspect(app.program,available.keySet(),required);
                 if(required.size()>MAX_LIBRARIES)
-                    throw new IOException("Прямых встроенных зависимостей "+required.size()+", предел "+MAX_LIBRARIES+".");
+                    throw new IOException("Direct embedded dependencies: "+required.size()+", limit: "+MAX_LIBRARIES+".");
                 for(String path:required)
-                    if(duplicates.contains(path)) throw new IOException("Повтор записи в IPA: "+path);
+                    if(duplicates.contains(path)) throw new IOException("Duplicate entry in IPA: "+path);
                 int remaining=LIB_BUDGET;
                 ArrayDeque<String> queue=new ArrayDeque<>(required);
                 while(!queue.isEmpty()){
@@ -281,21 +281,21 @@ final class PackageFile {
                         Slice slice=target.slice;
                         for(String dep:target.imports){
                             if(!required.add(dep)) continue;
-                            if(required.size()>MAX_LIBRARIES) throw new IOException("Больше 64 библиотек с учётом вложенных.");
-                            if(duplicates.contains(dep)) throw new IOException("Повтор записи в IPA: "+dep);
+                            if(required.size()>MAX_LIBRARIES) throw new IOException("More than 64 libraries including nested dependencies.");
+                            if(duplicates.contains(dep)) throw new IOException("Duplicate entry in IPA: "+dep);
                             queue.addLast(dep);
                         }
                         app.libraries.put(path,slice);
                         remaining-=slice.length;
                     } catch(IOException e){
-                        throw new IOException(path+" · "+lib.getSize()+" Б до выбора среза.\n"+
-                            "Общий предел для библиотек — 1 ГиБ.\n"+e.getMessage()+
-                            "\n\nОсновная программа\n"+mainDetails,e);
+                        throw new IOException(path+" · "+lib.getSize()+" B before slice selection.\n"+
+                            "Total library budget is 1 GiB.\n"+e.getMessage()+
+                            "\n\nMain program\n"+mainDetails,e);
                     }
                 }
             } catch(IOException e){
                 throw new IOException(app.title+" "+app.version+"\n"+app.bundle+"\n"+
-                    "Файл: "+exec+" · "+image.getSize()+" Б\nБиблиотек в Frameworks: "+app.candidates+
+                    "File: "+exec+" · "+image.getSize()+" B\nLibraries in Frameworks: "+app.candidates+
                     "\n"+e.getMessage(),e);
             }
         }

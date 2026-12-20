@@ -18,7 +18,7 @@ final class Session implements ServiceConnection {
     private Thread transfer;
     private boolean bound,pending;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private final Runnable timeout=()->fail("Истекло время ожидания.");
+    private final Runnable timeout=()->fail("Timed out.");
     Session(Main ui) { this.ui=ui; }
 
     void open(PackageFile data,byte[] arg) {
@@ -28,7 +28,7 @@ final class Session implements ServiceConnection {
                 "job"+UUID.randomUUID().toString().replace("-",""),ui.getMainExecutor(),this);
         } catch(RuntimeException ignored) {}
         if(bound) handler.postDelayed(timeout,8000);
-        else ui.result("Android не создал изолированный процесс.");
+        else ui.result("Android failed to create an isolated process.");
     }
     void close() {
         handler.removeCallbacks(timeout);
@@ -40,7 +40,7 @@ final class Session implements ServiceConnection {
         if(bound) ui.result(msg);
     }
     @Override public void onServiceDisconnected(ComponentName name) {
-        fail("Процесс завершился аварийно или истекли 4 секунды.");
+        fail("Process crashed or exceeded the 4-second limit.");
     }
     @Override public void onServiceConnected(ComponentName name,IBinder remote) {
         if(!bound) return;
@@ -64,7 +64,7 @@ final class Session implements ServiceConnection {
                 if(disk){
                     File dir=ui.getCacheDir();
                     if(dir.getUsableSpace()<data.payloadSize()+128L*PackageFile.MIB)
-                        throw new IOException("Недостаточно места для распакованных библиотек.");
+                        throw new IOException("Not enough space for unpacked libraries.");
                     tmp=File.createTempFile("launch",".tmp",dir);
                     try(FileOutputStream file=new FileOutputStream(tmp)){
                         data.writePayload(file.getChannel());
@@ -95,7 +95,7 @@ final class Session implements ServiceConnection {
                     ui.result(text);
                 });
             } catch(Exception e) {
-                handler.post(()->fail("Ошибка запуска: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())));
+                handler.post(()->fail("Launch error: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())));
             } finally { if(tmp!=null) tmp.delete(); in.recycle(); out.recycle(); }
         },"package-transfer");
         transfer.start();

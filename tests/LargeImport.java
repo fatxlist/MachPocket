@@ -51,7 +51,7 @@ public final class LargeImport {
             try(RandomAccessFile f=new RandomAccessFile(fat,"rw")){f.write(raw);}
             try{PackageFile.open(fat);throw new AssertionError();}
             catch(IOException expected){
-                if(!expected.getMessage().contains("Заголовок ARM64 прочитан")) throw expected;
+                if(!expected.getMessage().contains("ARM64 header read")) throw expected;
             }
         } finally {Files.delete(fat.toPath());}
         System.out.println("Large Fat slice and oversized image diagnostics passed");
