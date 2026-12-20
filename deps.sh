@@ -13,7 +13,7 @@ fetch(){
     echo "$3  $1" | sha256sum -c -
 }
 fetch sqlite.zip https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip 1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032
-fetch z.tar.gz https://zlib.net/fossils/zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+fetch z.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 unzip -oq sqlite.zip
 tar xzf z.tar.gz
 opts=(-Os -fPIC -ffixed-x18 -fvisibility=hidden -fno-stack-protector -ffunction-sections -fdata-sections)
