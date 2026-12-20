@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 BT=${BT:-"$ANDROID_HOME/build-tools/37.0.0"}
-API=${API:-"$ANDROID_HOME/platforms/android-37/android.jar"}
+API=${API:-"$ANDROID_HOME/platforms/android-37.0/android.jar"}
 mkdir -p build/{classes,lib/arm64-v8a,dex}
 bash example/build.sh
 SO=build/lib/arm64-v8a/libpocket.so

@@ -6,26 +6,28 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
       - name: Toolchains
         run: |
-          sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'ndk;28.2.13676358'
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ] || "$SDK" "platforms;android-37.0"
+          [ -d "$ANDROID_HOME/build-tools/37.0.0" ] || "$SDK" "build-tools;37.0.0"
+          [ -d "$ANDROID_HOME/ndk/29.0.14206865" ] || "$SDK" "ndk;29.0.14206865"
           sudo apt-get update
           sudo apt-get install -y clang-18 lld-18 gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
       - name: Build and verify
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           CLANG=clang-18 LD64=ld64.lld-18 bash build.sh
           javac -d build/tests src/PackageFile.java tests/PackageTest.java
           java -cp build/tests dev.machpocket.PackageTest
           aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c -o build/check
           python3 tests/runner.py qemu-aarch64 build/check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MachPocket-arm64
           path: |
