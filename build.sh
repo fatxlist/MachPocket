@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+BT=${BT:-"$ANDROID_HOME/build-tools/37.0.0"}
+API=${API:-"$ANDROID_HOME/platforms/android-37/android.jar"}
+mkdir -p build/{classes,lib/arm64-v8a,dex}
+bash example/build.sh
+SO=build/lib/arm64-v8a/libpocket.so
+if [[ -n ${CROSS_GCC:-} ]]; then
+  # GNU cross tools without an NDK. Generate a link-time-only import library
+  # for the common LP64 libc ABI. Nothing from this stub goes in the APK.
+  for name in memcpy memset memchr mmap munmap mprotect strlen strcmp snprintf; do
+    echo "void $name(void) {}"
+  done | $CROSS_GCC -x c -ffreestanding -shared -nostdlib -Wl,-soname,libc.so - -o build/imports.so
+  $CROSS_GCC -ffreestanding -ffixed-x18 -O2 -Wall -Werror -fPIC -shared -nostdlib \
+    -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -Wl,-z,max-page-size=16384,-z,now,-z,relro,-z,defs,-soname,libpocket.so \
+    runner.c build/imports.so -lgcc -o "$SO"
+else
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" \
+    -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384,-soname,libpocket.so runner.c -o "$SO"
+fi
+"$BT/aapt2" compile --dir res -o build/res.zip
+"$BT/aapt2" link -I "$API" --manifest AndroidManifest.xml -A build/assets -o build/base.apk build/res.zip
+javac --release 11 -cp "$API" -d build/classes src/*.java
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib "$API" --output build/dex build/classes/dev/machpocket/*.class
+(cd build && zip -q base.apk lib/arm64-v8a/libpocket.so && zip -qj base.apk dex/classes.dex)
+"$BT/zipalign" -f -P 16 4 build/base.apk build/aligned.apk
+if [[ ! -f build/debug.jks ]]; then
+  keytool -genkeypair -keystore build/debug.jks -alias pocket -storepass android -keypass android \
+    -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=MachPocket Development"
+fi
+java -jar "$BT/lib/apksigner.jar" sign --ks build/debug.jks --ks-pass pass:android --out build/MachPocket.apk build/aligned.apk
+java -jar "$BT/lib/apksigner.jar" verify --verbose build/MachPocket.apk

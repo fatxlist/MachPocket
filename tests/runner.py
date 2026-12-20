@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+import pathlib,struct,subprocess,sys
+data=pathlib.Path("build/Orbit").read_bytes()
+def run(blob,*args):
+    return subprocess.check_output(sys.argv[1:]+list(args),input=blob,timeout=6).decode()
+def mutate(off,value):
+    return data[:off]+struct.pack("<I",value)+data[off+4:]
+one=run(data)
+two=run(data,"4")
+assert "ORBIT" in one and "main → 0" in one and one!=two and "main → 0" in two
+for sample in [b"",data[:128],data[:-500],mutate(4,7),mutate(36,0xffffffff),data.replace(b"_puts",b"_nope")]:
+    assert "main →" not in run(sample)
+i=32
+commands={}
+for _ in range(struct.unpack_from("<I",data,16)[0]):
+    c,n=struct.unpack_from("<II",data,i)
+    commands[c]=i
+    i+=n
+assert "Зашифрованный" in run(mutate(commands[44]+16,1))
+assert "main →" not in run(mutate(commands[0x80000028]+8,0))
+assert "main →" not in run(mutate(commands[0x80000034]+8,0xffffffff))
+assert "UIKit" in run(data.replace(b"libSystem",b"libCustom"))
+print("Runner tests passed")
