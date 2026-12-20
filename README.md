@@ -5,11 +5,21 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.5.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.6.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Скачать APK](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/MachPocket-0.5.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/d75ed5a7e0a88158c7ffeb767a8d5b24d043ff3d/v0.5.0/MachPocket-0.5.0.sha256) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
+[Скачать APK](https://raw.githubusercontent.com/fatxlist/MachPocket/c8d0906c177fd50e3e9e516d72a368c51f7c1725/v0.6.0/MachPocket-0.6.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/c8d0906c177fd50e3e9e516d72a368c51f7c1725/v0.6.0/MachPocket-0.6.0.sha256) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
+
+## Проверка Swift ABI и строк JavaScriptCore
+
+[Скачать Wire.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/c8d0906c177fd50e3e9e516d72a368c51f7c1725/v0.6.0/Wire.ipa) · [Исходный код](tests/runtime.sh)
+
+Выберите Wire.ipa и нажмите «Запустить». Ожидается `main → 60`. Тест на C вызывает функции Swift ABI, проверяет однократную инициализацию и преобразует строку «Я🚀» между UTF-8 и UTF-16. Для проверки версии ОС используется фиксированный профиль iOS 15.0.0. Это значение не гарантирует наличия системных API.
+
+В отчёте MachPocket показывает число записей JavaScriptCore в поддерживаемой таблице chained imports. Ноль означает отсутствие прямых записей для этой библиотеки в данной таблице. Возможны динамические обращения или вызовы из других библиотек.
+
+Для слишком большой dylib загрузчик читает заголовок и до 1 МиБ команд выбранного среза ARM64, чтобы показать зависимости. Лимиты запуска остаются прежними.
 
 ## Вложенные библиотеки и необязательные импорты
 
@@ -48,7 +58,7 @@ MachPocket читает команды LC_LOAD_DYLIB основного ARM64-ф
 
 ## Что запускается
 
-| Возможность | Поддержка в 0.5.0 |
+| Возможность | Поддержка в 0.6.0 |
 | --- | --- |
 | Исполняемый файл | ARM64 Mach-O PIE для iOS с LC_MAIN, тонкий или Fat32/Fat64, до 64 МиБ на срез ARM64 |
 | IPA | По свободному месту, до 100 000 записей, один пакет .app. Имя программы из CFBundleExecutable, при отсутствии — имя папки без .app |
@@ -59,7 +69,8 @@ MachPocket читает команды LC_LOAD_DYLIB основного ARM64-ф
 | Интерфейс | Часть UIApplicationMain, UIWindow и UIViewController. Вертикальный список из подписей, кнопок и изображений. Три встроенных символа и отдельные PNG/JPEG из корня пакета |
 | Библиотека | До 64 прямых и вложенных файлов dylib и бинарников .framework из Frameworks через @rpath, по 8 МиБ каждый, суммарно до 16 МиБ. Экспорт функций из __text, простые сегменты данных и привязка chained fixups без инициализаторов |
 | C++ | Операторы new, delete, new[], delete[] и освобождение с размером. Без исключений и стандартных контейнеров |
-| Swift ABI | Только swift_slowAlloc и swift_slowDealloc. До 16 МиБ на выделение |
+| Swift ABI | swift_slowAlloc и swift_slowDealloc до 16 МиБ на выделение, swift_once для последовательных вызовов, запрос версии ОС. swift_errorRetain и swift_errorRelease только для nil и объектов MachPocket |
+| JavaScriptCore | 10 функций JSString для создания, сравнения, преобразования и управления временем жизни строк. Без контекстов и выполнения JavaScript |
 | Не поддерживается | Полная среда Swift, полный ARC, weak-ссылки, произвольные цепочки наследования и методы классов из метаданных, полноценные UIKit и Foundation, Metal, Darwin syscalls, arm64e, сториборды, Assets.car, зашифрованные IPA |
 
 Проверка перед запуском читает заголовок и зависимости. Успешная проверка не гарантирует, что все символы и методы реализованы. Ориентируйтесь на исходники примеров при подготовке собственных программ.

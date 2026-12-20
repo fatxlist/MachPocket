@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Darwin ARM64 scalar/array operators and Swift raw storage only.
+// Darwin ARM64 scalar/array operators and selected Swift runtime calls.
 #include <stdlib.h>
 static void *raw_storage(size_t size,size_t mask){
     void *ptr=NULL;
@@ -15,8 +15,37 @@ static void *cpp_new(size_t size){return raw_storage(size,15);}
 static void sized_delete(void *ptr,size_t size){(void)size;free(ptr);}
 static void swift_free(void *ptr,size_t size,size_t mask){(void)size;(void)mask;free(ptr);}
 
+#include "jsstring.h"
+// Darwin uses a pointer-sized dispatch_once predicate with all bits set on completion.
+// Guest callbacks run serially inside one isolated worker.
+static void guest_once(intptr_t *token,void (*fn)(void *),void *context){
+    if(*token==-1) return;
+    if(*token || !fn){
+        bridge_error=1;
+        snprintf(method_error,sizeof method_error,"Некорректный или повторный вход в swift_once.");
+        return;
+    }
+    *token=1;
+    fn(context);
+    *token=-1;
+}
+typedef struct {intptr_t major,minor,patch;} GuestVersion;
+static GuestVersion guest_version(void){return (GuestVersion){15,0,0};}
+static Object *error_hold(Object *o){
+    if(o && !owned(o)){
+        bridge_error=1;
+        snprintf(method_error,sizeof method_error,"Не поддерживается нативный контейнер Swift Error.");
+        return NULL;
+    }
+    return retain(o);
+}
+static void error_drop(Object *o){
+    if(o && !owned(o)){error_hold(o);return;}
+    release(o);
+}
+
 static int system_path(const char *path){
-    return !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
+    return !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
         !strcmp(path,"/usr/lib/libobjc.A.dylib") ||
         !strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") ||
         !strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit") ||
@@ -24,6 +53,7 @@ static int system_path(const char *path){
         !strcmp(path,"/usr/lib/swift/libswiftCore.dylib");
 }
 static uintptr_t runtime_symbol(const char *path,const char *sym){
+    if(!strcmp(path,JSC_PATH)) return js_symbol(sym);
     if(!strcmp(path,"/usr/lib/libc++.1.dylib")){
         if(!strcmp(sym,"__Znwm") || !strcmp(sym,"__Znam")) return (uintptr_t)cpp_new;
         if(!strcmp(sym,"__ZdlPv") || !strcmp(sym,"__ZdaPv")) return (uintptr_t)free;
@@ -31,6 +61,10 @@ static uintptr_t runtime_symbol(const char *path,const char *sym){
         return 0;
     }
     if(!strcmp(path,"/usr/lib/swift/libswiftCore.dylib")){
+        if(!strcmp(sym,"_swift_once")) return (uintptr_t)guest_once;
+        if(!strcmp(sym,"__swift_stdlib_operatingSystemVersion")) return (uintptr_t)guest_version;
+        if(!strcmp(sym,"_swift_errorRetain")) return (uintptr_t)error_hold;
+        if(!strcmp(sym,"_swift_errorRelease")) return (uintptr_t)error_drop;
         if(!strcmp(sym,"_swift_slowAlloc")) return (uintptr_t)raw_storage;
         if(!strcmp(sym,"_swift_slowDealloc")) return (uintptr_t)swift_free;
         return 0;

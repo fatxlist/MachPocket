@@ -37,6 +37,9 @@ final class PackageFile {
     // A universal binary may contain large, irrelevant slices. Read the
     // architecture table first, then allocate only the chosen ARM64 slice.
     private static byte[] image(InputStream source,long length,int max) throws IOException {
+        return image(source,length,max,null);
+    }
+    private static byte[] image(InputStream source,long length,int max,Set<String> available) throws IOException {
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(source,65536))){
             if(length<32) throw new IOException("Слишком короткий Mach-O: "+length+" Б");
             byte[] head=new byte[32];
@@ -62,13 +65,21 @@ final class PackageFile {
             if(length>max){
                 String reason="Размер ARM64: "+length+" Б. Лимит запуска: "+max/MIB+" МиБ.";
                 long commands=Integer.toUnsignedLong(ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt(20));
-                if(max==MAX && commands<=MIB && commands<=length-32){
+                if((max==MAX || available!=null) && commands<=MIB && commands<=length-32){
                     byte[] header=Arrays.copyOf(head,32+(int)commands);
                     in.readFully(header,32,(int)commands);
                     try {
-                        Compatibility.inspect(header);
+                        if(available==null) Compatibility.inspect(header);
+                        else {
+                            Set<String> nested=new LinkedHashSet<>();
+                            Compatibility.inspect(header,available,nested,true);
+                            reason+="\nВстроенные зависимости: "+nested.size();
+                            if(!nested.isEmpty()) reason+="\n"+String.join(", ",new ArrayList<>(nested).subList(0,Math.min(nested.size(),16)));
+                        }
                         reason+="\nЗаголовок ARM64 прочитан.";
                     } catch(IOException e){reason+="\n"+e.getMessage();}
+                } else if(available!=null) {
+                    reason+="\nРазмер таблицы команд вне допустимых границ.";
                 }
                 throw new IOException(reason);
             }
@@ -208,7 +219,7 @@ final class PackageFile {
             app.candidates=available.size();
             Set<String> required=new LinkedHashSet<>();
             try {
-                Compatibility.inspect(app.program,available.keySet(),required);
+                String mainDetails=Compatibility.inspect(app.program,available.keySet(),required);
                 if(required.size()>MAX_LIBRARIES)
                     throw new IOException("Прямых встроенных зависимостей "+required.size()+", предел "+MAX_LIBRARIES+".");
                 for(String path:required)
@@ -219,7 +230,7 @@ final class PackageFile {
                     String path=queue.removeFirst();
                     ZipEntry lib=available.get(path);
                     try {
-                        byte[] bytes=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB));
+                        byte[] bytes=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB),available.keySet());
                         Set<String> imports=new LinkedHashSet<>();
                         Compatibility.inspect(bytes,available.keySet(),imports,true);
                         for(String dep:imports){
@@ -231,7 +242,9 @@ final class PackageFile {
                         app.libraries.put(path,bytes);
                         remaining-=bytes.length;
                     } catch(IOException e){
-                        throw new IOException(path+" · до 8 МиБ на файл, всего до 16 МиБ.\n"+e.getMessage(),e);
+                        throw new IOException(path+" · "+lib.getSize()+" Б до выбора среза.\n"+
+                            "До 8 МиБ на файл, всего до 16 МиБ.\n"+e.getMessage()+
+                            "\n\nОсновная программа\n"+mainDetails,e);
                     }
                 }
             } catch(IOException e){

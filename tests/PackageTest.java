@@ -69,6 +69,12 @@ public class PackageTest {
         String report=Compatibility.inspect(runtime.program,runtime.libraries.keySet());
         if(!report.contains("_swift_slowAlloc") || !report.contains("__Znwm")) throw new AssertionError(report);
         Files.write(Paths.get("build/runtime.bin"),runtime.payload());
+        PackageFile wire=PackageFile.open(new File("build/runtime/Wire.ipa"));
+        if(!Compatibility.inspect(wire.program).contains("JavaScriptCore · записей в chained imports: 10")) throw new AssertionError();
+        try{PackageFile.open(new File("build/runtime/Oversized.ipa"));throw new AssertionError();}
+        catch(IOException e){
+            if(!e.getMessage().contains("Leaf.dylib") || !e.getMessage().contains("_mid")) throw e;
+        }
         System.out.println("Package tests passed");
     }
 }

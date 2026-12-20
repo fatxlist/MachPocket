@@ -58,3 +58,59 @@ with zipfile.ZipFile("Runtime.ipa","w") as z:
     for lib in ("Leaf.dylib","Mid.dylib"):
         z.write(lib,"Payload/Runtime.app/Frameworks/"+lib)
 PY
+
+stub systemswift /usr/lib/swift/libswiftCore.dylib '_swift_once, __swift_stdlib_operatingSystemVersion, _swift_errorRetain, _swift_errorRelease'
+stub js /System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore '_JSStringCreateWithUTF8CString, _JSStringGetUTF8CString, _JSStringGetLength, _JSStringGetCharactersPtr, _JSStringIsEqualToUTF8CString, _JSStringCreateWithCharacters, _JSStringIsEqual, _JSStringGetMaximumUTF8CStringSize, _JSStringRetain, _JSStringRelease'
+compile -x c - -o wire.o <<'C'
+typedef struct {long major,minor,patch;} Version;
+extern Version _swift_stdlib_operatingSystemVersion(void);
+extern void swift_once(long *,void (*)(void *),void *);
+extern void *swift_errorRetain(void *);
+extern void swift_errorRelease(void *);
+extern void *JSStringCreateWithUTF8CString(const char *);
+extern void *JSStringCreateWithCharacters(const unsigned short *,unsigned long);
+extern const unsigned short *JSStringGetCharactersPtr(void *);
+extern unsigned long JSStringGetUTF8CString(void *,char *,unsigned long);
+extern unsigned long JSStringGetMaximumUTF8CStringSize(void *);
+extern unsigned long JSStringGetLength(void *);
+extern _Bool JSStringIsEqualToUTF8CString(void *,const char *);
+extern _Bool JSStringIsEqual(void *,void *);
+extern void *JSStringRetain(void *);
+extern void JSStringRelease(void *);
+static long token;
+static void init(void *p){++*(int*)p;}
+int main(void){
+    int calls=0;
+    swift_once(&token,init,&calls);
+    swift_once(&token,init,&calls);
+    if(calls!=1 || token!=-1) return 1;
+    Version v=_swift_stdlib_operatingSystemVersion();
+    if(v.major!=15 || v.minor || v.patch) return 2;
+    if(swift_errorRetain(0)) return 3;
+    swift_errorRelease(0);
+    const char *text="Я🚀";
+    void *s=JSStringCreateWithUTF8CString(text);
+    if(!s || JSStringGetLength(s)!=3 || JSStringGetMaximumUTF8CStringSize(s)<7) return 4;
+    void *t=JSStringCreateWithCharacters(JSStringGetCharactersPtr(s),3);
+    if(!JSStringIsEqual(t,s) || JSStringRetain(s)!=s) return 5;
+    JSStringRelease(s);
+    char out[12];
+    if(JSStringGetUTF8CString(s,out,6)!=3 || !JSStringIsEqualToUTF8CString(
+        t,text) || out[2]) return 6;
+    if(JSStringGetUTF8CString(s,out,sizeof out)!=7 || !JSStringIsEqualToUTF8CString(t,out)) return 7;
+    JSStringRelease(s);
+    JSStringRelease(t);
+    return 60;
+}
+C
+link -o Wire wire.o js.tbd systemswift.tbd -lSystem
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile("Wire.ipa","w") as z:
+    z.write("Wire","Payload/Wire.app/Wire")
+with zipfile.ZipFile("Oversized.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Runtime","Payload/Runtime.app/Runtime")
+    with z.open("Payload/Runtime.app/Frameworks/Mid.dylib","w") as stream:
+        stream.write(open("Mid.dylib","rb").read())
+        stream.write(bytes(8*1024*1024))
+PY

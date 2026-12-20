@@ -11,6 +11,7 @@ final class Compatibility {
     private static final Set<String> LIBS=new HashSet<>(Arrays.asList(
         "/usr/lib/libc++.1.dylib","/usr/lib/swift/libswiftCore.dylib",
         "/usr/lib/libSystem.B.dylib","/usr/lib/libobjc.A.dylib",
+        "/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore",
         "/System/Library/Frameworks/Foundation.framework/Foundation",
         "/System/Library/Frameworks/UIKit.framework/UIKit"));
     static String inspect(byte[] data) throws IOException {
@@ -87,6 +88,14 @@ final class Compatibility {
         int table=b.getInt(start+8),strings=b.getInt(start+12),count=b.getInt(start+16);
         if(step==0 || table<28 || strings<28 || count<1 || table+(long)count*step>strings ||
            strings>=length) return "";
+        String js="";
+        int jsOrdinal=names.indexOf("JavaScriptCore")+1;
+        if(jsOrdinal>0 && count<=262144 && names.lastIndexOf("JavaScriptCore")==jsOrdinal-1){
+            int references=0;
+            for(int i=0;i<count;i++)
+                if((b.getInt(start+table+i*step)&(format==3?65535:255))==jsOrdinal) references++;
+            js="\nJavaScriptCore · записей в chained imports: "+references;
+        }
         Map<String,List<String>> samples=new LinkedHashMap<>();
         for(int i=0;i<Math.min(count,8192) && samples.size()<=16;i++){
             int p=start+table+i*step,raw=b.getInt(p);
@@ -107,6 +116,6 @@ final class Compatibility {
         samples.forEach((name,list)->{
             if(!list.isEmpty()) text.append("\n").append(name).append(" → ").append(String.join(", ",list));
         });
-        return text.length()==0?"":"\nПримеры импортов"+text;
+        return js+(text.length()==0?"":"\nПримеры импортов"+text);
     }
 }

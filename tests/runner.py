@@ -84,3 +84,8 @@ for _ in range(struct.unpack_from("<I",strong,base+16)[0]):
                 struct.pack_into("<I",strong,offset,imp&~256)
     pos+=length
 assert "_optional" in run(strong)
+wire=pathlib.Path("build/runtime/Wire").read_bytes()
+result=run(wire)
+assert "main → 60" in result,result
+assert "_JSStringUnknownXX" in run(wire.replace(b"_JSStringGetLength",b"_JSStringUnknownXX"))
+print("Swift once, OS profile, nil error and JSString UTF-16/UTF-8 passed")

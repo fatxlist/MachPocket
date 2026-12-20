@@ -203,6 +203,7 @@ int main(int argc,char **argv){
     size_t n=fread(data,1,sizeof data,stdin);
     puts(run(data,n,argc>1?argv[1]:""));
     for(int i=2;i<argc;i++) puts(tap(argv[i][0]-'0'));
+    return 0;
 }
 #else
 #include <jni.h>

@@ -28,11 +28,14 @@ jobs:
           python3 tests/large.py | java -Xmx48m -cp build/tests dev.machpocket.LargeImport
           aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c -o build/check
           python3 tests/runner.py qemu-aarch64 build/check
+          aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c -o build/bridge_runtime
+          qemu-aarch64 build/bridge_runtime
       - uses: actions/upload-artifact@v7
         with:
           name: MachPocket-arm64
           path: |
             build/MachPocket.apk
+            build/runtime/Wire.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa
