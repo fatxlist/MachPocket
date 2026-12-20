@@ -25,8 +25,23 @@ public final class Main extends Activity {
     private TextView libraryHeader;
     private Dialog fullscreen;
     private File temporary;
+    private Thread importer;
+    private TextView progress;
+    private Button cancel;
+    private final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean();
+    private void stopImport(){
+        cancelled.set(true);
+        if(importer!=null) importer.interrupt();
+        cancel.setEnabled(false);
+        progress.setText("Отмена…");
+    }
+    private void hideProgress(){
+        importer=null;
+        progress.setVisibility(View.GONE);
+        cancel.setVisibility(View.GONE);
+    }
     private PackageFile current;
-    private String report="MachPocket 0.4";
+    private String report="MachPocket 0.4.1";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -52,10 +67,14 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.4",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.4.1",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("Программы ARM64 для iOS на Android. Поддержка системных функций ограничена.",16,muted,6);
         pick=action("Выбрать IPA или Mach-O",mint,ink);
+        progress=label("",15,mint,12);
+        cancel=action("Отменить импорт",0xff233449,white);
+        cancel.setOnClickListener(v->stopImport());
+        hideProgress();
         libraryHeader=label("БИБЛИОТЕКА",13,mint,26); libraryHeader.setLetterSpacing(.10f);
         this.saved=getSharedPreferences("library",MODE_PRIVATE);
         library=new LinearLayout(this); library.setOrientation(LinearLayout.VERTICAL);
@@ -94,7 +113,7 @@ public final class Main extends Activity {
         export=action("Сохранить отчёт",0xff233449,white);
         export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MachPocket-report.txt"),2));
-        label("До 64 МиБ на программу и 512 МиБ на IPA. Только доверенные сборки. Лимит вызова — 4 секунды.",14,muted,16);
+        label("До 64 МиБ на срез ARM64. Для IPA нужна свободная память на диске под копию и ещё 128 МиБ. Только доверенные сборки. Лимит вызова — 4 секунды.",14,muted,16);
         label("Hello World © 2018–2022 Mike Donaghy · MIT",13,muted,14).setOnClickListener(v->{
             try {
                 String license=new String(PackageFile.read(getAssets().open("HELLO-LICENSE.txt"),8192),StandardCharsets.UTF_8);
@@ -168,19 +187,39 @@ public final class Main extends Activity {
     }
     private void launch(Uri uri,String sample,File installed) {
         closeSession(); busy(true); output.setText("Чтение файла…");
-        report="MachPocket 0.4  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.4.1  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
         byte[] param=arg.getText().toString().getBytes(StandardCharsets.UTF_8);
-        new Thread(()->{
+        cancelled.set(false);
+        if(uri!=null){
+            progress.setText("Открываю файл…");
+            progress.setVisibility(View.VISIBLE);
+            cancel.setEnabled(true);
+            cancel.setVisibility(View.VISIBLE);
+            root.post(()->root.smoothScrollTo(0,0));
+        }
+        importer=new Thread(()->{
             File source=installed;
+            long expected=-1;
             try {
-                if(source==null){
-                    InputStream in=uri==null?getAssets().open(sample):getContentResolver().openInputStream(uri);
-                    if(in==null) throw new IOException("Не удалось открыть файл.");
-                    source=PackageFile.copy(in,getCacheDir());
-                }
+                if(source==null && uri!=null){
+                    try(android.content.res.AssetFileDescriptor fd=getContentResolver().openAssetFileDescriptor(uri,"r")){
+                        if(fd==null) throw new IOException("Не удалось открыть файл.");
+                        expected=fd.getLength();
+                        final long total=expected;
+                        source=PackageFile.copy(fd.createInputStream(),getCacheDir(),total,n->{
+                            if(cancelled.get()) throw new InterruptedIOException("Импорт отменён.");
+                            String size=total>0?" из "+((total-1)/PackageFile.MIB+1):"";
+                            runOnUiThread(()->{
+                                if(!cancelled.get()) progress.setText("Скопировано "+n/PackageFile.MIB+size+" МиБ");
+                            });
+                        });
+                    }
+                    runOnUiThread(()->{if(!cancelled.get()) progress.setText("Проверяю содержимое…");});
+                } else if(source==null) source=PackageFile.copy(getAssets().open(sample),getCacheDir());
+                if(cancelled.get()) throw new InterruptedIOException();
                 PackageFile app=PackageFile.open(source);
                 if(app.title.equals("Mach-O")) app.title=sample!=null?sample:"Mach-O · "+app.program.length+" Б";
                 String meta=app.title+" "+app.version+"\n"+app.bundle+"\n"
@@ -190,7 +229,12 @@ public final class Main extends Activity {
                 try {details=meta+Compatibility.inspect(app.program,app.libraries.keySet());}
                 catch(IOException e){ throw new IOException(meta+e.getMessage()); }
                 runOnUiThread(()->{
+                    hideProgress();
                     if(isDestroyed() || isFinishing()){ if(installed==null) app.file.delete();return; }
+                    if(cancelled.get()){
+                        if(installed==null) app.file.delete();
+                        result("Импорт отменён.");return;
+                    }
                     if(installed==null) temporary=app.file;
                     current=app; report+=details+"\n";
                     if(uri==null) start(app,param);
@@ -202,10 +246,18 @@ public final class Main extends Activity {
                         .setPositiveButton("Запустить",(d,i)->start(app,param)).show();
                 });
             } catch(Exception ex) {
+                long size=source!=null?source.length():expected;
                 if(installed==null && source!=null) source.delete();
-                runOnUiThread(()->result("Не удалось открыть файл\n"+ex.getMessage()));
+                runOnUiThread(()->{
+                    hideProgress();
+                    if(isDestroyed() || isFinishing()) return;
+                    if(size>=0) report+="Размер файла: "+size+" Б\n";
+                    result(cancelled.get()?"Импорт отменён.":"Не удалось открыть файл\n"+
+                        (ex.getMessage()!=null?ex.getMessage():ex.getClass().getSimpleName()));
+                });
             }
-        }).start();
+        },"package-import");
+        importer.start();
     }
     private void save(PackageFile app){
         String id=java.util.UUID.randomUUID().toString()+".pkg";
@@ -311,5 +363,5 @@ public final class Main extends Activity {
 
         return true;
     }
-    @Override public void onDestroy() { closeSession(); super.onDestroy(); }
+    @Override public void onDestroy() { if(importer!=null) stopImport(); closeSession(); super.onDestroy(); }
 }

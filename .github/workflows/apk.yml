@@ -23,8 +23,9 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           CLANG=clang-18 LD64=ld64.lld-18 bash build.sh
-          javac -d build/tests src/Plist.java src/PackageFile.java src/Compatibility.java src/Scene.java tests/PackageTest.java
+          javac -d build/tests src/Plist.java src/PackageFile.java src/Compatibility.java src/Scene.java tests/PackageTest.java tests/LargeImport.java
           java -cp build/tests dev.machpocket.PackageTest
+          python3 tests/large.py | java -Xmx48m -cp build/tests dev.machpocket.LargeImport
           aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c -o build/check
           python3 tests/runner.py qemu-aarch64 build/check
       - uses: actions/upload-artifact@v7
