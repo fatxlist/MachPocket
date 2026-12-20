@@ -19,6 +19,8 @@ static void swift_free(void *ptr,size_t size,size_t mask){(void)size;(void)mask;
 #include "core.h"
 // Darwin uses a pointer-sized dispatch_once predicate with all bits set on completion.
 #include "systems.h"
+#include "media.h"
+#include "gles.h"
 static void guest_once(intptr_t *token,void (*fn)(void *),void *context){
     intptr_t owner=(intptr_t)pthread_self();
     intptr_t expected=0;
@@ -71,7 +73,8 @@ static int service_path(const char *path){
         !strcmp(path,XML_PATH) || !strcmp(path,QUARTZ_PATH) || !strcmp(path,CT_PATH) || !strcmp(path,IO_PATH);
 }
 static int system_path(const char *path){
-    return service_path(path) || !strcmp(path,CF_PATH) || !strcmp(path,CG_PATH) || !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
+    return !strcmp(path,GL_PATH) || !strcmp(path,CM_PATH) || !strcmp(path,SWIFT_FOUNDATION) ||
+        !strcmp(path,SWIFT_CONCURRENCY) || service_path(path) || !strcmp(path,CF_PATH) || !strcmp(path,CG_PATH) || !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
         !strcmp(path,"/usr/lib/libobjc.A.dylib") ||
         !strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") ||
         !strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit") ||
@@ -79,6 +82,11 @@ static int system_path(const char *path){
         !strcmp(path,"/usr/lib/swift/libswiftCore.dylib");
 }
 static uintptr_t runtime_symbol(const char *path,const char *sym){
+    if(!strcmp(path,GL_PATH)) return gl_symbol(sym);
+    if(!strcmp(path,CM_PATH)) return media_symbol(sym);
+    if(!strcmp(path,SWIFT_FOUNDATION) || !strcmp(path,SWIFT_CONCURRENCY)) return swift_overlay(path,sym);
+    if(!strcmp(path,CF_PATH) && !strcmp(sym,"_kCFAllocatorNull")) return (uintptr_t)&null_allocator;
+    if(!strcmp(path,CF_PATH) && !strcmp(sym,"_CFAbsoluteTimeGetCurrent")) return (uintptr_t)reference_now;
     if(service_path(path)) return services(path,sym);
     if(!strcmp(path,"/usr/lib/libSystem.B.dylib") && !strcmp(sym,"_dispatch_apply_f")) return (uintptr_t)guest_apply;
     if(!strcmp(path,CF_PATH) && !strcmp(sym,"_CFDataCreate")) return (uintptr_t)cf_data;

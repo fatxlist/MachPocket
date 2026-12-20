@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Position-independent images with optional chained imports. Only exported __text
 // functions are linked. The mapping shares the isolated worker's lifetime.
+// Discard only clean, file-backed source pages after copying. Metadata
+// referenced during linking can fault back in from the immutable file.
+static int mapped_input;
+static void copy_segment(byte *dst,const byte *src,size_t bytes){
+    const size_t chunk=4*1024*1024;
+    if(!mapped_input || bytes<chunk){ memcpy(dst,src,bytes); return; }
+    while(bytes){
+        size_t n=bytes>chunk?chunk:bytes;
+        memcpy(dst,src,n);
+        uintptr_t start=((uintptr_t)src+16383)&~(uintptr_t)16383;
+        uintptr_t end=(uintptr_t)(src+n)&~(uintptr_t)16383;
+        if(end>start) (void)madvise((void*)start,end-start,MADV_DONTNEED);
+        src+=n; dst+=n; bytes-=n;
+    }
+}
 enum { MAX_LIBRARIES=64, MAX_ORDINAL=253 };
 typedef struct {
     const char *path[MAX_ORDINAL+1];
@@ -131,7 +146,7 @@ static int load_library(Library *lib,const byte *b,size_t n){
             return 0;
         }
         // Anonymous pages after the initialized prefix remain demand-zero.
-        if(s.bytes) memcpy(code+s.addr,b+s.offset,s.bytes);
+        if(s.bytes) copy_segment(code+s.addr,b+s.offset,s.bytes);
     }
     __builtin___clear_cache((char*)code,(char*)code+bytes);
     if(mprotect(code,bytes,PROT_READ|PROT_EXEC)){munmap(code,lib->extent);return 0;}

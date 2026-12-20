@@ -8,7 +8,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class Compatibility {
+    private static native int probe(String path,String symbol);
+    private static final boolean HAS_PROBE=loadProbe();
+    private static boolean loadProbe(){
+        if(!"Dalvik".equals(System.getProperty("java.vm.name"))) return false;
+        try {System.loadLibrary("pocket");return true;}
+        catch(UnsatisfiedLinkError e){return false;}
+    }
     private static final Set<String> LIBS=new HashSet<>(Arrays.asList(
+        "/System/Library/Frameworks/OpenGLES.framework/OpenGLES",
+        "/System/Library/Frameworks/CoreMedia.framework/CoreMedia",
+        "/usr/lib/swift/libswiftFoundation.dylib","/usr/lib/swift/libswift_Concurrency.dylib",
         "/usr/lib/libsqlite3.dylib","/usr/lib/libz.1.dylib","/usr/lib/libiconv.2.dylib","/usr/lib/libxml2.2.dylib",
         "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
         "/System/Library/Frameworks/CoreText.framework/CoreText",
@@ -63,7 +73,7 @@ final class Compatibility {
                 if(j==len || j-off==512) throw invalid;
                 String path=new String(data,p+off,j-off,StandardCharsets.UTF_8);
                 String name=path.substring(path.lastIndexOf('/')+1);
-                ordinals.add(name);
+                ordinals.add(path);
                 if(cmd==0x8000001f) missing.add(name+" (re-export)");
                 else if(!LIBS.contains(path) && !libraries.contains(path)){
                     if(cmd==0x80000018) weak.add(name);
@@ -107,6 +117,9 @@ final class Compatibility {
         if(step==0 || table<28 || strings<28 || count<1 || table+(long)count*step>strings ||
            strings>=length) return "";
         String js="";
+        List<String> paths=names;
+        names=new ArrayList<>(paths.size());
+        for(String path:paths) names.add(path.substring(path.lastIndexOf('/')+1));
         int jsOrdinal=names.indexOf("JavaScriptCore")+1;
         if(jsOrdinal>0 && count<=262144 && names.lastIndexOf("JavaScriptCore")==jsOrdinal-1){
             int references=0;
@@ -115,25 +128,43 @@ final class Compatibility {
             js="\nJavaScriptCore · chained import entries: "+references;
         }
         boolean detailed=start==0;
+        int mapped=0,unmapped=0,driver=0,unknown=0;
         Map<String,Integer> totals=new LinkedHashMap<>();
         Map<String,List<String>> samples=new LinkedHashMap<>();
         int scanned=Math.min(count,detailed?262144:8192);
-        for(int i=0;i<scanned && (detailed || samples.size()<16);i++){
+        for(int i=0;i<scanned;i++){
             int p=start+table+i*step,raw=b.getInt(p);
             int ordinal=raw&(format==3?65535:255);
             if(ordinal<1 || ordinal>names.size()) continue;
             String name=names.get(ordinal-1);
-            if(!detailed && Arrays.asList("libSystem.B.dylib","libobjc.A.dylib","Foundation","UIKit").contains(name)) continue;
+            String path=paths.get(ordinal-1);
+            boolean builtin=LIBS.contains(path);
             totals.put(name,totals.getOrDefault(name,0)+1);
             int off=format==3?b.getInt(p+4):raw>>>9;
             if(off<0 || off>=length-strings) continue;
+            int pos=start+strings+off,end=pos;
+            while(end<start+length && end-pos<512 && b.get(end)>32 && b.get(end)<127) end++;
+            if(end==pos) continue;
+            boolean complete=end<start+length && b.get(end)==0;
+            String symbol=new String(b.array(),pos,end-pos,StandardCharsets.US_ASCII);
+            int state=-1;
+            if(complete && builtin && HAS_PROBE) state=probe(path,symbol);
+            else if(!builtin && (path.startsWith("/usr/lib/") || path.startsWith("/System/"))) state=0;
+            String mark="";
+            switch(state){
+                case 0: unmapped++;mark="[missing] ";break;
+                case 1: mapped++;mark="[bridge] ";break;
+                case 2: driver++;mark="[EGL] ";break;
+                default: unknown++;
+            }
+            if(!detailed && !samples.containsKey(name) && samples.size()>=16) continue;
             List<String> list=samples.computeIfAbsent(name,k->new ArrayList<>());
             if(list.size()>=(detailed?8:4)) continue;
-            int pos=start+strings+off,end=pos;
-            while(end<start+length && end-pos<96 && b.get(end)>32 && b.get(end)<127) end++;
-            if(end>pos && end<start+length && (b.get(end)==0 || end-pos==96))
-                list.add(new String(b.array(),pos,end-pos,StandardCharsets.US_ASCII)+(end-pos==96?"…":""));
+            list.add(mark+symbol.substring(0,Math.min(96,symbol.length()))+
+                     (!complete || symbol.length()>96?"…":""));
         }
+        if(HAS_PROBE) js+="\nSymbol lookup · bridge "+mapped+" · EGL "+driver+
+            " · missing "+unmapped+" · unchecked "+unknown;
         StringBuilder text=new StringBuilder();
         samples.forEach((name,list)->{
             if(text.length()>48000) return;

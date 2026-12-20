@@ -168,7 +168,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         if(!s.prot) continue;
         byte *dst=mem+(s.addr-BASE);
         if(mprotect(dst,s.size,PROT_READ|PROT_WRITE)) goto done;
-        memcpy(dst,b+s.offset,s.bytes);
+        copy_segment(dst,b+s.offset,s.bytes);
     }
     if(fix && !link_image(mem,b+fix,len,seg,count,&imports,BASE,LIMIT)){
         result=output[0]?output:"Unsupported import or dyld binding format.";
@@ -187,7 +187,9 @@ static const char *run(const byte *b,size_t n,char *arg) {
     }
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};
     typedef int (*Start)(int,char**,char**,char**);
+    if(!gl_enter()){result="Could not create an offscreen EGL ES 3 context.";goto done;}
     int status=((Start)(mem+entry))(*arg?2:1,argv,empty,empty);
+    gl_leave();
     if(bridge_error){result=bridge_reason();goto done;}
     if(window && !status) return snapshot(); // Retain code for target/action until worker exits.
 
@@ -197,17 +199,40 @@ done:
     munmap(mem,LIMIT);
     return result;
 }
+static const char *guest_tap(unsigned index){
+    if(!gl_enter()) return "Could not rebind EGL context.";
+    const char *result=tap(index);
+    gl_leave();
+    return result;
+}
 #ifdef HOST_TEST
 int main(int argc,char **argv){
     static byte data[80*1024*1024+12+4*MAX_LIBRARIES];
     size_t n=fread(data,1,sizeof data,stdin);
     puts(run(data,n,argc>1?argv[1]:""));
-    for(int i=2;i<argc;i++) puts(tap(argv[i][0]-'0'));
+    for(int i=2;i<argc;i++) puts(guest_tap(argv[i][0]-'0'));
     return 0;
 }
 #else
 #include <jni.h>
-JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass cls,jobject data,jbyteArray arg){
+// Query the same symbol registry as the loader, without opening an EGL context
+// or executing guest code. The UI process and the isolated worker are separate.
+JNIEXPORT jint JNICALL Java_dev_machpocket_Compatibility_probe(JNIEnv *e,jclass cls,jstring library,jstring symbol){
+    (void)cls;
+    const char *path=(*e)->GetStringUTFChars(e,library,NULL);
+    if(!path) return -1;
+    const char *sym=(*e)->GetStringUTFChars(e,symbol,NULL);
+    jint result=-1;
+    if(sym){
+        if(!strcmp(path,GL_PATH)) result=gl_known(sym)?2:0;
+        else if(system_path(path)) result=runtime_symbol(path,sym)?1:0;
+        (*e)->ReleaseStringUTFChars(e,symbol,sym);
+    }
+    (*e)->ReleaseStringUTFChars(e,library,path);
+    return result;
+}
+JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass cls,jobject data,jbyteArray arg,jboolean fileBacked){
+    mapped_input=data && fileBacked;
     (void)cls;
     const byte *b=data?(*e)->GetDirectBufferAddress(e,data):NULL;
     jlong bytes=data?(*e)->GetDirectBufferCapacity(e,data):0;
@@ -215,7 +240,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass
     char a[257]={0};
     int size=(*e)->GetArrayLength(e,arg);
     (*e)->GetByteArrayRegion(e,arg,0,size>256?256:size,(jbyte*)a);
-    const char *s=data?run(b,(size_t)bytes,a):tap((unsigned char)a[0]);
+    const char *s=data?run(b,(size_t)bytes,a):guest_tap((unsigned char)a[0]);
     jsize n=strlen(s);
     jbyteArray out=(*e)->NewByteArray(e,n);
     if(out) (*e)->SetByteArrayRegion(e,out,0,n,(const jbyte*)s);

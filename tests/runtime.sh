@@ -215,3 +215,19 @@ with zipfile.ZipFile("Distant.ipa","w",zipfile.ZIP_DEFLATED) as z:
             remain-=chunk
         stream.write(fix)
 PY
+
+stub cm /System/Library/Frameworks/CoreMedia.framework/CoreMedia '_CMTimeMake, _CMTimeMakeWithEpoch, _CMTimeGetSeconds, _CMTimeCompare, _kCMTimeZero, _CMBlockBufferCreateWithMemoryBlock, _CMBlockBufferGetDataLength, _CMBlockBufferReplaceDataBytes, _CMBlockBufferGetDataPointer, _CMBlockBufferCopyDataBytes'
+stub cftime /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation _CFAbsoluteTimeGetCurrent
+stub task /usr/lib/swift/libswift_Concurrency.dylib '_swift_task_alloc, _swift_task_dealloc, _swift_task_dealloc_through, _swift_task_getCurrent'
+stub sf /usr/lib/swift/libswiftFoundation.dylib '_$s10Foundation4DateV30timeIntervalSinceReferenceDateSdvgZ, _$s10Foundation4DateV39timeIntervalBetween1970AndReferenceDateSdvgZ'
+stub gles /System/Library/Frameworks/OpenGLES.framework/OpenGLES '_glViewport, _glClearColor, _glClear, _glEnable, _glScissor, _glReadPixels, _glGetError'
+compile ../../tests/Prism.c -o prism.o
+compile -DGPU ../../tests/Prism.c -o gpu.o
+link -o Prism prism.o cm.tbd task.tbd sf.tbd cftime.tbd -lSystem
+link -o PrismGL gpu.o gles.tbd -lSystem
+python3 - <<'PY'
+import zipfile
+for name in ('Prism','PrismGL'):
+    with zipfile.ZipFile(name+'.ipa','w',zipfile.ZIP_DEFLATED) as z:
+        z.write(name,f'Payload/{name}.app/{name}')
+PY

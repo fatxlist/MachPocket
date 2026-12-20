@@ -5,11 +5,26 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.8.1** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.9.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/9da8fb795305ec469969b30d52c6c3131ad10d94/v0.8.1/MachPocket-0.8.1-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/9da8fb795305ec469969b30d52c6c3131ad10d94/v0.8.1/MachPocket-0.8.1.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/MachPocket-0.9.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/MachPocket-0.9.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+
+## Prism checks
+
+Open each IPA in MachPocket and choose Run. Both probes use [the same C source](tests/Prism.c).
+
+| Probe | Expected result | What it checks |
+| --- | --- | --- |
+| [Prism.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/Prism.ipa) | `main → 90` | Numeric CMTime, contiguous CMBlockBuffer, Date reference time and synchronous Swift task allocation |
+| [PrismGL.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/PrismGL.ipa) | `main → 91` | Scissor and clear operations on a 64 × 64 EGL surface, followed by a red and blue pixel check |
+
+PrismGL needs an ES 3 driver in the isolated worker. It runs offscreen. Code 1 indicates a GL error and code 2 indicates incorrect pixel values. There is no EAGL view, video decoder or Swift async scheduler.
+
+On Android, the compatibility report labels sampled system imports. `[bridge]` means a handler exists, `[EGL]` requires driver lookup and `[missing]` has no handler. Unchecked entries include local library imports. These counts cover inspected entries only. A handler can still reject unsupported arguments.
+
+For large files the importer reads distant ZIP metadata in blocks of up to 128 KiB. When copying large file-backed segments, the worker can discard clean source pages in 4 MiB batches. Existing executable size limits still apply.
 
 ## System API checks
 
@@ -89,7 +104,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.8.1 |
+| Feature | Support in 0.9.0 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
@@ -100,6 +115,8 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 | UI | Subset of `UIApplicationMain`, `UIWindow`, and `UIViewController`. Vertical stack of labels, buttons, and images. Three built-in symbols and standalone PNG/JPEG files from the bundle root |
 | Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
 | C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |
+| [CoreMedia and Swift overlays](media.h) | Numeric times, contiguous buffers, static Date intervals and synchronous task storage |
+| [OpenGL ES](gles.h) | Selected ES 3 calls on an offscreen EGL surface |
 | Swift ABI | `swift_slowAlloc` and `swift_slowDealloc` up to 16 MiB per allocation, thread-safe `swift_once`, OS version query. `swift_retain`, `swift_release`, `swift_errorRetain`, and `swift_errorRelease` only for `nil` and MachPocket objects |
 | Parallel work | Synchronous dispatch_apply_f with automatic queue and up to two threads for independent computation. Keep UI, SQLite and shared runtime objects on the main guest thread |
 | SQLite | In-memory databases using `:memory:`, prepared statements and selected binding, query and result functions. No file persistence or native extensions |

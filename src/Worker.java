@@ -8,7 +8,7 @@ import java.nio.channels.FileChannel;
 import java.io.IOException;
 
 public final class Worker extends Service {
-    private static native byte[] execute(ByteBuffer program, byte[] argument);
+    private static native byte[] execute(ByteBuffer program, byte[] argument, boolean fileBacked);
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
     private void terminate() { android.os.Process.killProcess(android.os.Process.myPid()); }
@@ -45,7 +45,7 @@ public final class Worker extends Service {
                     }
                     byte[] arg=in.createByteArray();
                     if(arg==null || arg.length>256 || (code==TAP && arg.length!=1)) return false;
-                    byte[] result=execute(program,arg);
+                    byte[] result=execute(program,arg,program!=null && !shared);
                     out.writeNoException();
                     out.writeByteArray(result);
                     return true;

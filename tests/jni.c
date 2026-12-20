@@ -24,16 +24,25 @@ static jbyteArray create(JNIEnv *env,jsize n){
     reply.length=n;
     return (jbyteArray)&reply;
 }
+static const char *utf(JNIEnv *e,jstring s,jboolean *copy){return (const char*)s;}
+static void release(JNIEnv *e,jstring s,const char *ptr){}
 int main(int argc,char **argv){
     const struct JNINativeInterface_ table={
+        .GetStringUTFChars=utf,.ReleaseStringUTFChars=release,
         .GetArrayLength=size,.GetDirectBufferAddress=get,.GetDirectBufferCapacity=capacity,
         .GetByteArrayRegion=readArg,.NewByteArray=create,.SetByteArrayRegion=writeOut
     };
     JNIEnv env=&table;
     void *lib=dlopen("./build/extracted.so",RTLD_NOW);
     if(!lib){puts(dlerror());return 2;}
-    jbyteArray (*call)(JNIEnv*,jclass,jobject,jbyteArray)=dlsym(lib,"Java_dev_machpocket_Worker_execute");
-    if(!call) return 3;
+    jbyteArray (*call)(JNIEnv*,jclass,jobject,jbyteArray,jboolean)=dlsym(lib,"Java_dev_machpocket_Worker_execute");
+    jint (*probe)(JNIEnv*,jclass,jstring,jstring)=dlsym(lib,"Java_dev_machpocket_Compatibility_probe");
+    jstring media=(jstring)"/System/Library/Frameworks/CoreMedia.framework/CoreMedia";
+    jstring gl=(jstring)"/System/Library/Frameworks/OpenGLES.framework/OpenGLES";
+    if(!call || !probe || probe(&env,NULL,media,(jstring)"_CMTimeMake")!=1 ||
+       probe(&env,NULL,media,(jstring)"_CMTimeFaux")!=0 ||
+       probe(&env,NULL,gl,(jstring)"_glReadPixels")!=2 ||
+       probe(&env,NULL,(jstring)"unknown",(jstring)"_missing")!=-1) return 3;
     struct stat st;
     if(!fstat(0,&st) && S_ISREG(st.st_mode) && st.st_size>0){
         image.length=st.st_size;
@@ -41,11 +50,11 @@ int main(int argc,char **argv){
         if(mapped==MAP_FAILED) return 4;
     } else image.length=fread(image.data,1,sizeof image.data,stdin);
     if(argc>1) argument.length=snprintf((char*)argument.data,sizeof argument.data,"%s",argv[1]);
-    call(&env,NULL,(jbyteArray)&image,(jbyteArray)&argument);
+    call(&env,NULL,(jbyteArray)&image,(jbyteArray)&argument,mapped!=NULL);
     fwrite(reply.data,1,reply.length,stdout);
     for(int i=2;i<argc;i++){
         image.length=1;argument.length=1;argument.data[0]=argv[i][0]-48;
-        call(&env,NULL,NULL,(jbyteArray)&argument);
+        call(&env,NULL,NULL,(jbyteArray)&argument,JNI_FALSE);
         fwrite(reply.data,1,reply.length,stdout);
     }
 }

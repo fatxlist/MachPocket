@@ -18,7 +18,7 @@ jobs:
           [ -d "$ANDROID_HOME/build-tools/37.0.0" ] || "$SDK" "build-tools;37.0.0"
           [ -d "$ANDROID_HOME/ndk/29.0.14206865" ] || "$SDK" "ndk;29.0.14206865"
           sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          sudo apt-get install -y clang-18 lld-18 gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user libegl1 libgl1-mesa-dri
       - name: Build and verify
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
@@ -26,10 +26,12 @@ jobs:
           javac -d build/tests src/Plist.java src/PackageFile.java src/Compatibility.java src/Scene.java tests/PackageTest.java tests/LargeImport.java
           java -cp build/tests dev.machpocket.PackageTest
           python3 tests/large.py | java -Xmx48m -cp build/tests dev.machpocket.LargeImport
+          gcc -Wall -Werror tests/gles.c -ldl -o build/egl
+          EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 build/egl
           bash deps.sh aarch64-linux-gnu-gcc
-          aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c build/deps/*.o -o build/check
+          aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c build/deps/*.o -ldl -o build/check
           python3 tests/runner.py qemu-aarch64 build/check
-          aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c build/deps/*.o -o build/bridge_runtime
+          aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c build/deps/*.o -ldl -o build/bridge_runtime
           qemu-aarch64 build/bridge_runtime
       - uses: actions/upload-artifact@v7
         with:
@@ -39,6 +41,8 @@ jobs:
             build/runtime/Wire.ipa
             build/runtime/Atlas.ipa
             build/runtime/Relay.ipa
+            build/runtime/Prism.ipa
+            build/runtime/PrismGL.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa

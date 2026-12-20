@@ -75,11 +75,14 @@ final class PackageFile {
         return b.array();
     }
     private static void skip(DataInputStream in,long left) throws IOException {
+        // InflaterInputStream.skip can inflate in very small chunks.
+        if(left==0) return;
+        byte[] scratch=new byte[(int)Math.min(left,128*1024)];
         while(left>0){
             if(Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-            long moved=in.skip(Math.min(left,MIB));
-            if(moved<=0){in.readByte();moved=1;}
-            left-=moved;
+            int part=(int)Math.min(left,scratch.length);
+            in.readFully(scratch,0,part);
+            left-=part;
         }
     }
     // A universal binary may contain large, irrelevant slices. Read the

@@ -98,3 +98,8 @@ result=run(relay)
 assert "Relay / ARM64" in result and "main → 80" in result,result
 assert "_sqlite3_opXX" in run(relay.replace(b"_sqlite3_open",b"_sqlite3_opXX"))
 print("Relay systems, parallel once and 160 MiB sparse data passed")
+prism=pathlib.Path("build/runtime/Prism").read_bytes()
+result=run(prism)
+assert "Prism" in result and "main → 90" in result,result
+assert "_CMTimeFaux" in run(prism.replace(b"_CMTimeMake\0",b"_CMTimeFaux\0"))
+print("Prism time, contiguous buffer and synchronous Swift ABI checks passed")

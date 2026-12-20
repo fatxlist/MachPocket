@@ -84,6 +84,10 @@ public class PackageTest {
         try(FileOutputStream file=new FileOutputStream("build/atlas.bin")){atlas.writePayload(file.getChannel());}
         PackageFile relay=PackageFile.open(new File("build/runtime/Relay.ipa"));
         Files.write(Paths.get("build/relay.bin"),relay.payload());
+        for(String sample:new String[]{"Prism","PrismGL"}){
+            PackageFile app=PackageFile.open(new File("build/runtime/"+sample+".ipa"));
+            if(!Compatibility.inspect(app.program).contains(sample.equals("Prism")?"CoreMedia":"OpenGLES")) throw new AssertionError();
+        }
         System.out.println("Package tests passed");
     }
 }
