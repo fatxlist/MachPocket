@@ -6,13 +6,41 @@ import java.util.zip.*;
 import java.nio.*;
 
 final class PackageFile {
-    static final int MAX=32*1024*1024, ARCHIVE=128*1024*1024;
-    byte[] program,library;
-    String importName="";
+    static final int MIB=1024*1024, MAX=64*MIB, ARCHIVE=512*MIB, MAX_PAYLOAD=MAX+16*MIB+44;
+    byte[] program;
+    final Map<String,byte[]> libraries=new LinkedHashMap<>();
+    private int headerSize(){
+        return libraries.isEmpty()?0:libraries.size()==1?12:12+4*libraries.size();
+    }
+    int payloadSize(){
+        int size=headerSize()+program.length;
+        for(byte[] lib:libraries.values()) size+=lib.length;
+        return size;
+    }
+    void writePayload(ByteBuffer buf){
+        buf.order(ByteOrder.LITTLE_ENDIAN);
+        int n=libraries.size();
+        if(n>0){
+            buf.putInt(n==1?0x3344504d:0x3444504d).putInt(program.length);
+            if(n>1) buf.putInt(n);
+            for(byte[] lib:libraries.values()) buf.putInt(lib.length);
+        }
+        buf.put(program);
+        for(byte[] lib:libraries.values()) buf.put(lib);
+    }
     byte[] payload(){
-        if(library==null) return program;
-        return ByteBuffer.allocate(12+program.length+library.length).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(0x3344504d).putInt(program.length).putInt(library.length).put(program).put(library).array();
+        ByteBuffer b=ByteBuffer.allocate(payloadSize());
+        writePayload(b);
+        return b.array();
+    }
+    private static byte[] image(InputStream source,long length,int max) throws IOException {
+        try(DataInputStream in=new DataInputStream(source)){
+            if(length<32 || length>max) throw new IOException("Размер Mach-O вне лимита: "+length+" Б");
+            byte[] data=new byte[(int)length];
+            in.readFully(data);
+            if(in.read()!=-1) throw new IOException("Неверная длина Mach-O.");
+            return slice(data);
+        }
     }
     String title="Mach-O", bundle="", version="", prefix="";
     File file;
@@ -56,7 +84,7 @@ final class PackageFile {
         try(InputStream in=input; OutputStream out=new FileOutputStream(tmp)){
             int budget=ARCHIVE; byte[] buf=new byte[32768];
             for(int n;(n=in.read(buf))!=-1;){
-                if((budget-=n)<0) throw new IOException("Архив превышает 128 МиБ.");
+                if((budget-=n)<0) throw new IOException("Архив превышает 512 МиБ.");
                 out.write(buf,0,n);
             }
         } catch(IOException e){tmp.delete();throw e;}
@@ -70,7 +98,7 @@ final class PackageFile {
         PackageFile app=new PackageFile(); app.file=file;
         try(InputStream in=new BufferedInputStream(new FileInputStream(file))){
             in.mark(4);boolean zip=in.read()=='P' && in.read()=='K';in.reset();
-            if(!zip){app.program=slice(read(in,MAX));return app;}
+            if(!zip){app.program=image(in,file.length(),MAX);return app;}
         }
         try(ZipFile z=new ZipFile(file)){
             if(z.size()>16384) throw new IOException("Слишком много записей в IPA.");
@@ -94,17 +122,23 @@ final class PackageFile {
             app.version=meta.getOrDefault("CFBundleShortVersionString","");
             ZipEntry image=z.getEntry(app.prefix+exec);
             if(image==null || image.isDirectory()) throw new IOException("В IPA не найден исполняемый файл "+exec);
-            app.program=slice(read(z.getInputStream(image),MAX));
+            app.program=image(z.getInputStream(image),image.getSize(),MAX);
+            int remaining=16*MIB;
             String frameworks=app.prefix+"Frameworks/";
             entries=z.entries();
             while(entries.hasMoreElements()){
                 ZipEntry lib=entries.nextElement();
-                if(!lib.getName().startsWith(frameworks) || !lib.getName().endsWith(".dylib")) continue;
+                if(!lib.getName().startsWith(frameworks) || lib.isDirectory()) continue;
                 String name=lib.getName().substring(frameworks.length());
-                if(!simple(name)) continue;
-                if(app.library!=null) throw new IOException("Поддерживается одна встроенная dylib.");
-                app.library=slice(read(z.getInputStream(lib),4*1024*1024));
-                app.importName="@rpath/"+name;
+                String[] parts=name.split("/",-1);
+                boolean framework=parts.length==2 && simple(parts[1]) && parts[0].equals(parts[1]+".framework");
+                if(!framework && !(simple(name) && name.endsWith(".dylib"))) continue;
+                String path="@rpath/"+name;
+                if(app.libraries.size()>=8 || app.libraries.containsKey(path))
+                    throw new IOException("Повтор библиотеки или больше 8 зависимостей: "+name);
+                byte[] libData=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB));
+                app.libraries.put(path,libData);
+                remaining-=libData.length;
             }
         }
         return app;

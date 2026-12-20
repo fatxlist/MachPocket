@@ -21,11 +21,12 @@ public final class Main extends Activity {
     private Session active;
     private ScrollView root;
     private LinearLayout stage, library;
-    private Button hello,linked,export;
+    private Button hello,linked,export,score,examples;
+    private TextView libraryHeader;
     private Dialog fullscreen;
     private File temporary;
     private PackageFile current;
-    private String report="MachPocket 0.3";
+    private String report="MachPocket 0.4";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -51,21 +52,30 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.3",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.4",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("Программы ARM64 для iOS на Android. Поддержка системных функций ограничена.",16,muted,6);
         pick=action("Выбрать IPA или Mach-O",mint,ink);
-        label("БИБЛИОТЕКА",13,mint,26).setLetterSpacing(.10f);
+        libraryHeader=label("БИБЛИОТЕКА",13,mint,26); libraryHeader.setLetterSpacing(.10f);
         this.saved=getSharedPreferences("library",MODE_PRIVATE);
         library=new LinearLayout(this); library.setOrientation(LinearLayout.VERTICAL);
         add(library,8); refreshLibrary();
         label("ПРИМЕРЫ",13,mint,26).setLetterSpacing(.10f);
+        score=action("Score   ·   счётчик на Objective-C",0xff314465,white);
+        score.setOnClickListener(v->launch(null,"Score.ipa",null));
         pulse=action("Pulse   ·   интерфейс и нажатия",0xff233449,white);
         pulse.setOnClickListener(v->launch(null,"Pulse.ipa",null));
+        examples=action("Ещё 2 примера  ＋",ink,mint);
         hello=action("Hello World   ·   Objective-C",0xff233449,white);
         hello.setOnClickListener(v->launch(null,"Hello",null));
         linked=action("Linked   ·   библиотека dylib",0xff233449,white);
         linked.setOnClickListener(v->launch(null,"Linked.ipa",null));
+        hello.setVisibility(View.GONE); linked.setVisibility(View.GONE);
+        examples.setOnClickListener(v->{
+            boolean show=hello.getVisibility()!=View.VISIBLE;
+            hello.setVisibility(show?View.VISIBLE:View.GONE); linked.setVisibility(hello.getVisibility());
+            examples.setText(show?"Свернуть примеры  −":"Ещё 2 примера  ＋");
+        });
         label("КОНСОЛЬ",13,mint,26).setLetterSpacing(.10f);
         arg=new EditText(this); arg.setHint("Аргумент  •  для Orbit от 1 до 9"); arg.setTextSize(16);
         arg.setSingleLine(); arg.setHintTextColor(muted); arg.setTextColor(white);
@@ -84,7 +94,7 @@ public final class Main extends Activity {
         export=action("Сохранить отчёт",0xff233449,white);
         export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MachPocket-report.txt"),2));
-        label("До 32 МиБ на программу и 128 МиБ на IPA. Только доверенные сборки. Лимит вызова — 4 секунды.",14,muted,16);
+        label("До 64 МиБ на программу и 512 МиБ на IPA. Только доверенные сборки. Лимит вызова — 4 секунды.",14,muted,16);
         label("Hello World © 2018–2022 Mike Donaghy · MIT",13,muted,14).setOnClickListener(v->{
             try {
                 String license=new String(PackageFile.read(getAssets().open("HELLO-LICENSE.txt"),8192),StandardCharsets.UTF_8);
@@ -94,12 +104,16 @@ public final class Main extends Activity {
     }
     private void refreshLibrary(){
         library.removeAllViews();
+        java.util.Map<String,?> entries=saved.getAll();
+        libraryHeader.setText("БИБЛИОТЕКА    /    "+entries.size());
         if(saved.getAll().isEmpty()){
             TextView hint=new TextView(this); hint.setTextColor(muted); hint.setTextSize(15);
             hint.setText("Выберите файл и нажмите «Сохранить», чтобы запускать его отсюда.");
             library.addView(hint);
         }
-        for(String id:new java.util.TreeSet<>(saved.getAll().keySet())){
+        java.util.List<String> ids=new java.util.ArrayList<>(entries.keySet());
+        ids.sort((a,b)->String.valueOf(entries.get(a)).compareToIgnoreCase(String.valueOf(entries.get(b))));
+        for(String id:ids){
             String name=saved.getString(id,"Mach-O");
             File file=new File(getFilesDir(),id);
             LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
@@ -137,7 +151,7 @@ public final class Main extends Activity {
         }
     }
     private void busy(boolean b) {
-        for(View v:new View[]{pick,demo,pulse,hello,linked,export,arg}) v.setEnabled(!b);
+        for(View v:new View[]{pick,demo,pulse,score,examples,hello,linked,export,arg}) v.setEnabled(!b);
         for(int i=0;i<library.getChildCount();i++){
             View row=library.getChildAt(i);
             if(row instanceof LinearLayout) for(int j=0;j<2;j++) ((LinearLayout)row).getChildAt(j).setEnabled(!b);
@@ -154,7 +168,7 @@ public final class Main extends Activity {
     }
     private void launch(Uri uri,String sample,File installed) {
         closeSession(); busy(true); output.setText("Чтение файла…");
-        report="MachPocket 0.3  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.4  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
@@ -169,9 +183,11 @@ public final class Main extends Activity {
                 }
                 PackageFile app=PackageFile.open(source);
                 if(app.title.equals("Mach-O")) app.title=sample!=null?sample:"Mach-O · "+app.program.length+" Б";
-                String meta=app.title+" "+app.version+"\n"+app.bundle+"\n";
+                String meta=app.title+" "+app.version+"\n"+app.bundle+"\n"
+                    +"Пакет: "+app.file.length()+" Б · образ: "+app.program.length+" Б\n"
+                    +"Встроенные библиотеки: "+app.libraries.size()+"\n";
                 String details;
-                try {details=meta+Compatibility.inspect(app.program,app.importName);}
+                try {details=meta+Compatibility.inspect(app.program,app.libraries.keySet());}
                 catch(IOException e){ throw new IOException(meta+e.getMessage()); }
                 runOnUiThread(()->{
                     if(isDestroyed() || isFinishing()){ if(installed==null) app.file.delete();return; }
@@ -201,9 +217,7 @@ public final class Main extends Activity {
     private void start(PackageFile app,byte[] param) {
         status.setText("ВЫПОЛНЕНИЕ…"); output.setText("Запуск ARM64…");
         active=new Session(this);
-        byte[] payload=app.payload();
-        app.program=null; app.library=null;
-        active.open(payload,param);
+        active.open(app,param);
     }
     void result(String text) {
         if(isDestroyed()) return;
@@ -277,10 +291,12 @@ public final class Main extends Activity {
                         image.setAdjustViewBounds(true); image.setMaxHeight(dp(200)); image.setImageBitmap(bmp);
                 }
                 image.setContentDescription(value); item=image;
-            } else if(row.charAt(0)=='B') {
+            } else if(row.charAt(0)=='B' || row.charAt(0)=='D') {
                 t=new Button(this); t.setText(value); t.setAllCaps(false); t.setTextSize(17);
                 t.setMinHeight(dp(52)); t.setTextColor(ink); t.setBackground(shape(mint));
-                t.setOnClickListener(v->{ if(active!=null) active.tap(index); });
+                if(row.charAt(0)=='D'){
+                    t.setEnabled(false); t.setTextColor(muted); t.setBackground(shape(0xff223044));
+                } else t.setOnClickListener(v->{ if(active!=null) active.tap(index); });
                 item=t;
             } else item=t;
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(12);

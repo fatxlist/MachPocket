@@ -25,7 +25,7 @@ public class PackageTest {
         PackageFile linked=PackageFile.open(new File("build/assets/Linked.ipa"));
         if(!"Linked".equals(linked.title) || !"1.0".equals(linked.version) ||
            !"dev.machpocket.linked".equals(linked.bundle) ||
-           !Compatibility.inspect(linked.program,linked.importName).contains("Scale.dylib") ||
+           !Compatibility.inspect(linked.program,linked.libraries.keySet()).contains("Scale.dylib") ||
            !Arrays.equals(linked.program,Files.readAllBytes(Paths.get("build/Linked")))) throw new AssertionError();
         Files.write(Paths.get("build/payload.bin"),linked.payload());
         for(int variant:new int[]{0,1}){
@@ -47,6 +47,14 @@ public class PackageTest {
             try {Plist.parse(invalid.getBytes()); throw new AssertionError();}
             catch(IOException expected) {}
         }
+        PackageFile score=PackageFile.open(new File("build/assets/Score.ipa"));
+        if(score.libraries.size()!=2 || !score.libraries.containsKey("@rpath/Up.dylib") ||
+           !score.libraries.containsKey("@rpath/Down.framework/Down") ||
+           !Compatibility.inspect(score.program,score.libraries.keySet()).contains("Down") ||
+           Scene.parse("MPUI1\nD00 disabled\n")==null) throw new AssertionError();
+        Files.write(Paths.get("build/score.bin"),score.payload());
+        try { Compatibility.inspect(score.program); throw new AssertionError(); }
+        catch(IOException expected) { if(!expected.getMessage().contains("Up.dylib")) throw expected; }
         System.out.println("Package tests passed");
     }
 }

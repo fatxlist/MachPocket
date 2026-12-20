@@ -12,14 +12,15 @@ import java.util.UUID;
 // One isolated service per launch. Only the initial transaction carries a program.
 final class Session implements ServiceConnection {
     private final Main ui;
-    private byte[] image, argument;
+    private PackageFile image;
+    private byte[] argument;
     private IBinder binder;
     private boolean bound,pending;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable timeout=()->fail("Истекло время ожидания.");
     Session(Main ui) { this.ui=ui; }
 
-    void open(byte[] data,byte[] arg) {
+    void open(PackageFile data,byte[] arg) {
         image=data; argument=arg;
         try {
             bound=ui.bindIsolatedService(new Intent(ui,Worker.class),Context.BIND_AUTO_CREATE,
@@ -48,17 +49,21 @@ final class Session implements ServiceConnection {
     void tap(int index) {
         if(bound && !pending) call(null,new byte[]{(byte)index});
     }
-    private void call(byte[] data,byte[] arg) {
+    private void call(PackageFile data,byte[] arg) {
         IBinder remote=binder;
         pending=true;
         handler.removeCallbacks(timeout);
         handler.postDelayed(timeout,8000);
         new Thread(()->{
             Parcel in=Parcel.obtain(),out=Parcel.obtain();
-            try(SharedMemory shm=data==null?null:SharedMemory.create("mach",data.length)){
+            try(SharedMemory shm=data==null?null:SharedMemory.create("mach",data.payloadSize())){
                 if(shm!=null){
                     ByteBuffer buf=shm.mapReadWrite();
-                    try { buf.put(data); } finally { SharedMemory.unmap(buf); }
+                    try { data.writePayload(buf); } finally {
+                        SharedMemory.unmap(buf);
+                        data.program=null;
+                        data.libraries.clear();
+                    }
                     if(!shm.setProtect(OsConstants.PROT_READ)) throw new IOException();
                     shm.writeToParcel(in,0);
                 }

@@ -34,6 +34,7 @@ jobs:
             build/MachPocket.apk
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
+            build/assets/Score.ipa
             build/assets/Linked.ipa
             build/assets/Hello
             build/assets/HELLO-LICENSE.txt

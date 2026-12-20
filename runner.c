@@ -28,6 +28,7 @@ struct segment { u64 addr, size, offset, bytes; unsigned prot; };
 static int fits(u64 off,u64 len,u64 n) { return off<=n && len<=n-off; }
 
 #include "dylib.h"
+#include "metadata.h"
 
 // Import format DYLD_CHAINED_IMPORT and pointers DYLD_CHAINED_PTR_64 / 64_OFFSET.
 static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, unsigned count) {
@@ -56,9 +57,10 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
                     if(id>=total || ((raw>>24)&255)) return 0;
                     u32 imp=word(f+im+id*4);
                     u64 name=names+(imp>>9);
-                    if(!(imp&255) || (imp&511)>5 || name>=n || !memchr(f+name,0,n-name)) return 0;
+                    if(!(imp&255) || (imp&511)>12 || name>=n || !memchr(f+name,0,n-name)) return 0;
                     const char *sym=(const char*)f+name;
-                    value=(imp&255)==guest_lib.ordinal?library_symbol(sym):resolve(sym);
+                    Library *lib=by_ordinal[imp&255];
+                    value=lib?library_symbol(lib,sym):resolve(sym);
                     if(!value){
                         snprintf(output,sizeof output,"Не поддерживается символ %.180s",sym);
                         return 0;
@@ -80,12 +82,8 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
 
 static const char *run(const byte *b,size_t n,char *arg) {
     used=0; output[0]=0;
-    if(n>=12 && word(b)==0x3344504d){
-        u64 program=word(b+4),library=word(b+8);
-        if(program+library+12!=n || library>(4u<<20) || !load_library(b+12+program,library))
-            return "Неподдерживаемая структура dylib.";
-        b+=12; n=program;
-    }
+    if(!unpack(&b,&n)) return "Неподдерживаемая структура dylib или Framework.";
+    u64 class_offset=0,class_bytes=0;
     if(n<32 || word(b)!=0xfeedfacf || word(b+4)!=0x100000c || (word(b+8)&0xffffff)>1 ||
        word(b+12)!=2 || !(word(b+24)&0x200000)) return "Нужен тонкий ARM64 Mach-O PIE для iOS.";
     u32 commands=word(b+16);
@@ -112,7 +110,15 @@ static const char *run(const byte *b,size_t n,char *arg) {
             if(s.prot==5 && (s.addr!=BASE || s.offset || s.bytes<end)) return bad;
             high=s.addr+s.size;
             for(unsigned k=0;k<word(p+64);k++){
-                u32 type=word(p+72+80*k+64)&255;
+                const byte *section=p+72+80*k;
+                if(!memcmp(section,"__objc_classlist",16)){
+                    u64 addr=wide(section+32);
+                    class_bytes=wide(section+40);
+                    if(addr<s.addr || !fits(addr-s.addr,class_bytes,s.bytes) ||
+                       class_bytes>128 || class_bytes%8 || class_offset) return bad;
+                    class_offset=addr-BASE;
+                }
+                u32 type=word(section+64)&255;
                 if(type==9 || type==10 || (type>=17 && type<=21) || type==22) unsupported=1;
             }
             break;
@@ -132,8 +138,14 @@ static const char *run(const byte *b,size_t n,char *arg) {
             if(name>=size || !memchr(p+name,0,size-name)) return bad;
             const char *path=(const char*)p+name;
             ++lib;
-            if(guest_lib.name && !strcmp(path,guest_lib.name)){ guest_lib.ordinal=lib; break; }
-            if(lib>5 || (strcmp(path,"/usr/lib/libSystem.B.dylib") &&
+            if(lib>12) return bad;
+            if(!strncmp(path,"@rpath/",7)){
+                for(unsigned j=0;j<library_count;j++)
+                    if(!strcmp(path,libraries[j].name)) by_ordinal[lib]=&libraries[j];
+                if(!by_ordinal[lib]) return "Встроенная библиотека не найдена по LC_ID_DYLIB.";
+                break;
+            }
+            if((strcmp(path,"/usr/lib/libSystem.B.dylib") &&
                 strcmp(path,"/usr/lib/libobjc.A.dylib") &&
                 strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") &&
                 strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit"))) unsupported=1;
@@ -175,6 +187,10 @@ static const char *run(const byte *b,size_t n,char *arg) {
         if(s.prot&4) __builtin___clear_cache((char*)dst,(char*)dst+s.bytes);
         if(mprotect(dst,s.size,s.prot)) goto done;
     }
+    if(class_bytes && !install_classes(mem,seg,count,class_offset,class_bytes)){
+        result="Не поддерживается структура классов Objective-C или сигнатура метода.";
+        goto done;
+    }
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};
     typedef int (*Start)(int,char**,char**,char**);
     int status=((Start)(mem+entry))(*arg?2:1,argv,empty,empty);
@@ -189,7 +205,7 @@ done:
 }
 #ifdef HOST_TEST
 int main(int argc,char **argv){
-    static byte data[36*1024*1024+12];
+    static byte data[80*1024*1024+44];
     size_t n=fread(data,1,sizeof data,stdin);
     puts(run(data,n,argc>1?argv[1]:""));
     for(int i=2;i<argc;i++) puts(tap(argv[i][0]-'0'));

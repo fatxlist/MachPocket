@@ -23,7 +23,7 @@ public final class Worker extends Service {
                     byte[] program;
                     if(code==RUN) {
                         try(SharedMemory shm=SharedMemory.CREATOR.createFromParcel(in)) {
-                            if(shm.getSize()<32 || shm.getSize()>PackageFile.MAX+4*1024*1024+12) return false;
+                            if(shm.getSize()<32 || shm.getSize()>PackageFile.MAX_PAYLOAD) return false;
                             program=new byte[shm.getSize()];
                             ByteBuffer buf=shm.mapReadOnly();
                             try { buf.get(program); } finally { SharedMemory.unmap(buf); }

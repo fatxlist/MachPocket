@@ -8,7 +8,7 @@ SO=build/lib/arm64-v8a/libpocket.so
 if [[ -n ${CROSS_GCC:-} ]]; then
   # GNU cross tools without an NDK. Generate a link-time-only import library
   # for the common LP64 libc ABI. Nothing from this stub goes in the APK.
-  for name in memcpy memset memchr mmap munmap mprotect strlen strcmp snprintf; do
+  for name in memcpy memset memchr memcmp strncmp mmap munmap mprotect strlen strcmp snprintf; do
     echo "void $name(void) {}"
   done | $CROSS_GCC -x c -ffreestanding -shared -nostdlib -Wl,-soname,libc.so - -o build/imports.so
   $CROSS_GCC -ffreestanding -ffixed-x18 -O2 -Wall -Werror -fPIC -shared -nostdlib \

@@ -43,3 +43,15 @@ if payload.exists():
     assert "main → 42" in run(payload.read_bytes())
 assert "badText:" in run(pulse.replace(b"setText:",b"badText:"))
 assert "_nope" in run(data.replace(b"_puts",b"_nope"))
+score=pathlib.Path("build/score.bin").read_bytes()
+result=run(score,"x","3","2","2","3","4")
+frames=result.split("MPUI1\n")[1:]
+assert len(frames)==6,result
+for frame,total in zip(frames,[0,0,1,2,1,0]):
+    assert f"L00 Счёт\nL01 {total}\nB02 + 1\n" in frame
+    assert ("D" if not total else "B")+"03 − 1" in frame
+assert "MPUI1" not in run(score[:-1])
+assert "MPUI1" not in run(score.replace(b"__objc_classlist",b"__not_a_class___"))
+assert "MPUI1" not in run(score[:8]+struct.pack("<I",9)+score[12:])
+assert "_increasX" in run(score.replace(b"_increase",b"_increasX",1))
+print("Score class metadata, ARC calls, two library ordinals and UTF-16 passed")

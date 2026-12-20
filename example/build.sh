@@ -14,8 +14,8 @@ PY
 python3 - <<'PY'
 from pathlib import Path
 for name,path,exports in [
-    ('objc','/usr/lib/libobjc.A.dylib','_objc_msgSend _objc_allocateClassPair _objc_registerClassPair _class_addMethod'),
-    ('Foundation','/System/Library/Frameworks/Foundation.framework/Foundation','___CFConstantStringClassReference _NSLog _OBJC_CLASS_$_NSObject _OBJC_CLASS_$_NSString _OBJC_CLASS_$_NSArray _OBJC_CLASS_$_NSDictionary'),
+    ('objc','/usr/lib/libobjc.A.dylib','_objc_unsafeClaimAutoreleasedReturnValue _objc_retain _objc_release _objc_retainAutoreleasedReturnValue _objc_autoreleaseReturnValue _objc_storeStrong _objc_autoreleasePoolPush _objc_autoreleasePoolPop _objc_alloc_init __objc_empty_cache _objc_msgSend _objc_allocateClassPair _objc_registerClassPair _class_addMethod'),
+    ('Foundation','/System/Library/Frameworks/Foundation.framework/Foundation','_NSStringFromClass _OBJC_CLASS_$_NSNumber _OBJC_METACLASS_$_NSObject ___CFConstantStringClassReference _NSLog _OBJC_CLASS_$_NSObject _OBJC_CLASS_$_NSString _OBJC_CLASS_$_NSArray _OBJC_CLASS_$_NSDictionary'),
     ('UIKit','/System/Library/Frameworks/UIKit.framework/UIKit','_UIApplicationMain _OBJC_CLASS_$_UIViewController _OBJC_CLASS_$_UIWindow _OBJC_CLASS_$_UILabel _OBJC_CLASS_$_UIImage _OBJC_CLASS_$_UIImageView _OBJC_CLASS_$_UIButton')]:
     Path('build/lib'+name+'.tbd').write_text("""--- !tapi-tbd
 tbd-version: 4
@@ -52,4 +52,22 @@ with zipfile.ZipFile("build/assets/Linked.ipa","w",zipfile.ZIP_DEFLATED) as z:
  z.write("build/Linked","Payload/Linked.app/Compute")
  z.write("build/Scale.dylib","Payload/Linked.app/Frameworks/Scale.dylib")
  z.writestr("Payload/Linked.app/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Compute",CFBundleIdentifier="dev.machpocket.linked",CFBundleDisplayName="Linked",CFBundleShortVersionString="1.0"),fmt=plistlib.FMT_BINARY))
+PY
+
+# Two independent dependencies, loaded using the original Mach-O library ordinal.
+for src in Up Down; do
+  ${CLANG:-clang-19} -target arm64-apple-ios15 -O2 -ffreestanding -c example/$src.c -o build/$src.o
+  path=Up.dylib
+  if [ "$src" = Down ]; then path=Down.framework/Down; fi
+  ${LD64:-ld64.lld-19} -arch arm64 -platform_version ios 15.0 15.0 -dylib -install_name @rpath/$path -o build/$src.dylib build/$src.o
+done
+${CLANG:-clang-19} -target arm64-apple-ios15 -fobjc-arc -fno-stack-protector -O2 -c example/Score.m -o build/Score.o
+${LD64:-ld64.lld-19} -arch arm64 -platform_version ios 15.0 15.0 -fixup_chains -Lbuild -Lexample -lSystem -lobjc -lFoundation -lUIKit -adhoc_codesign -o build/Score build/Score.o build/Up.dylib build/Down.dylib
+python3 - <<'PY'
+import plistlib,zipfile
+with zipfile.ZipFile("build/assets/Score.ipa","w",zipfile.ZIP_DEFLATED) as z:
+ z.write("build/Score","Payload/Score.app/Score")
+ z.write("build/Down.dylib","Payload/Score.app/Frameworks/Down.framework/Down")
+ z.write("build/Up.dylib","Payload/Score.app/Frameworks/Up.dylib")
+ z.writestr("Payload/Score.app/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Score",CFBundleIdentifier="dev.machpocket.score",CFBundleDisplayName="Score",CFBundleShortVersionString="1.0")))
 PY
