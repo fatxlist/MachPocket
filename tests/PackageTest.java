@@ -55,6 +55,14 @@ public class PackageTest {
         Files.write(Paths.get("build/score.bin"),score.payload());
         try { Compatibility.inspect(score.program); throw new AssertionError(); }
         catch(IOException expected) { if(!expected.getMessage().contains("Up.dylib")) throw expected; }
+        PackageFile many=PackageFile.open(new File("build/Many.ipa"));
+        if(many.candidates!=23 || many.libraries.size()!=13 ||
+           many.libraries.keySet().stream().anyMatch(path->path.contains("Unused"))) throw new AssertionError();
+        Files.write(Paths.get("build/many.bin"),many.payload());
+        try {PackageFile.open(new File("build/Duplicate.ipa"));throw new AssertionError();}
+        catch(IOException expected){
+            if(!expected.getMessage().contains("Повтор записи в IPA: @rpath/f1.dylib")) throw expected;
+        }
         System.out.println("Package tests passed");
     }
 }

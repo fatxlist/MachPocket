@@ -6,8 +6,9 @@ import java.util.zip.*;
 import java.nio.*;
 
 final class PackageFile {
-    static final int MIB=1024*1024, MAX=64*MIB, MAX_PAYLOAD=MAX+16*MIB+44;
+    static final int MIB=1024*1024, MAX=64*MIB, MAX_LIBRARIES=64, MAX_PAYLOAD=MAX+16*MIB+12+4*MAX_LIBRARIES;
     byte[] program;
+    int candidates;
     final Map<String,byte[]> libraries=new LinkedHashMap<>();
     private int headerSize(){
         return libraries.isEmpty()?0:libraries.size()==1?12:12+4*libraries.size();
@@ -190,7 +191,8 @@ final class PackageFile {
                 throw new IOException(app.title+" "+app.version+"\n"+app.bundle+"\n"+
                     "Файл: "+exec+" · "+image.getSize()+" Б\n"+e.getMessage(),e);
             }
-            int remaining=16*MIB;
+            Map<String,ZipEntry> available=new HashMap<>();
+            Set<String> duplicates=new HashSet<>();
             String frameworks=app.prefix+"Frameworks/";
             entries=z.entries();
             while(entries.hasMoreElements()){
@@ -201,13 +203,31 @@ final class PackageFile {
                 boolean framework=parts.length==2 && simple(parts[1]) && parts[0].equals(parts[1]+".framework");
                 if(!framework && !(simple(name) && name.endsWith(".dylib"))) continue;
                 String path="@rpath/"+name;
-                if(app.libraries.size()>=8 || app.libraries.containsKey(path))
-                    throw new IOException("Повтор библиотеки или больше 8 зависимостей: "+name);
-                byte[] libData;
-                try { libData=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB)); }
-                catch(IOException e){throw new IOException(app.title+" · "+name+"\n"+e.getMessage(),e);}
-                app.libraries.put(path,libData);
-                remaining-=libData.length;
+                if(available.put(path,lib)!=null) duplicates.add(path);
+            }
+            app.candidates=available.size();
+            Set<String> required=new LinkedHashSet<>();
+            try {
+                Compatibility.inspect(app.program,available.keySet(),required);
+                if(required.size()>MAX_LIBRARIES)
+                    throw new IOException("Прямых встроенных зависимостей "+required.size()+", предел "+MAX_LIBRARIES+".");
+                for(String path:required)
+                    if(duplicates.contains(path)) throw new IOException("Повтор записи в IPA: "+path);
+                int remaining=16*MIB;
+                for(String path:required){
+                    ZipEntry lib=available.get(path);
+                    try {
+                        byte[] bytes=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB));
+                        app.libraries.put(path,bytes);
+                        remaining-=bytes.length;
+                    } catch(IOException e){
+                        throw new IOException(path+" · до 8 МиБ на файл, всего до 16 МиБ.\n"+e.getMessage(),e);
+                    }
+                }
+            } catch(IOException e){
+                throw new IOException(app.title+" "+app.version+"\n"+app.bundle+"\n"+
+                    "Файл: "+exec+" · "+image.getSize()+" Б\nБиблиотек в Frameworks: "+app.candidates+
+                    "\n"+e.getMessage(),e);
             }
         }
         return app;

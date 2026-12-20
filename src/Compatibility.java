@@ -16,6 +16,9 @@ final class Compatibility {
         return inspect(data,Collections.emptySet());
     }
     static String inspect(byte[] data,Set<String> libraries) throws IOException {
+        return inspect(data,libraries,new LinkedHashSet<>());
+    }
+    static String inspect(byte[] data,Set<String> libraries,Set<String> required) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         IOException invalid=new IOException("Повреждён заголовок Mach-O.");
         if(data.length<32 || b.getInt(0)!=0xfeedfacf || b.getInt(4)!=0x100000c ||
@@ -43,7 +46,10 @@ final class Compatibility {
                 String path=new String(data,p+off,j-off,StandardCharsets.UTF_8);
                 String name=path.substring(path.lastIndexOf('/')+1);
                 if((!LIBS.contains(path) && !libraries.contains(path)) || cmd!=12) missing.add(name);
-                else libs.add(name);
+                else {
+                    if(!LIBS.contains(path)) required.add(path);
+                    libs.add(name);
+                }
             }
             p+=len;
         }

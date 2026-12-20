@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Up to eight dependency-free, position-independent images. Only exported __text
+// Dependency-free, position-independent images. Only exported __text
 // functions are linked. The mapping shares the isolated worker's lifetime.
 typedef struct {
     const char *name;
@@ -8,9 +8,10 @@ typedef struct {
     unsigned count;
     struct {const char *name; u64 offset;} exports[128];
 } Library;
-static Library libraries[8];
+enum { MAX_LIBRARIES=64, MAX_ORDINAL=MAX_LIBRARIES+4 };
+static Library libraries[MAX_LIBRARIES];
 static unsigned library_count;
-static Library *by_ordinal[13];
+static Library *by_ordinal[MAX_ORDINAL+1];
 
 static int load_library(Library *lib,const byte *b,size_t n){
     if(n<32 || word(b)!=0xfeedfacf || word(b+4)!=0x100000c ||
@@ -91,12 +92,16 @@ static int unpack(const byte **data,size_t *size){
     if(*size<12 || (word(b)!=0x3344504d && word(b)!=0x3444504d)) return 1;
     int multi=word(b)==0x3444504d;
     unsigned count=multi?word(b+8):1;
-    if(!count || count>8) return 0;
+    if(!count || count>MAX_LIBRARIES) return 0;
     u64 program=word(b+4),start=multi?12+4*count:12,off=start+program;
     if(off>*size || *size-off>(16u<<20) || program>(64u<<20)) return 0;
     for(unsigned i=0;i<count;i++){
         unsigned len=word(b+(multi?12+4*i:8));
-        if(!fits(off,len,*size) || len>(8u<<20) || !load_library(&libraries[i],b+off,len)) return 0;
+        if(!fits(off,len,*size) || len>(8u<<20)) return 0;
+        if(!load_library(&libraries[i],b+off,len)){
+            snprintf(output,sizeof output,"Библиотека №%u из %u не поддерживается (порядок импортов @rpath).",i+1,count);
+            return 0;
+        }
         for(unsigned j=0;j<i;j++) if(!strcmp(libraries[i].name,libraries[j].name)) return 0;
         off+=len;
     }

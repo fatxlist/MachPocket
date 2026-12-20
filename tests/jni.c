@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
-struct array { int length; signed char data[400000]; };
+struct array { int length; signed char data[600000]; };
 static struct array image,argument,reply;
 static jsize size(JNIEnv *env,jarray arr){return ((struct array*)arr)->length;}
 static jbyte *get(JNIEnv *env,jbyteArray a,jboolean *copy){return ((struct array*)a)->data;}

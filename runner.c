@@ -31,7 +31,7 @@ static int fits(u64 off,u64 len,u64 n) { return off<=n && len<=n-off; }
 #include "metadata.h"
 
 // Import format DYLD_CHAINED_IMPORT and pointers DYLD_CHAINED_PTR_64 / 64_OFFSET.
-static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, unsigned count) {
+static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, unsigned count, unsigned imports) {
     if(n<28 || word(f) || word(f+20)!=1 || word(f+24)) return 0;
     u64 st=word(f+4), im=word(f+8), names=word(f+12), total=word(f+16);
     if(!fits(st,4+4*count,n) || word(f+st)!=count || !fits(im,total*4,n) || names>n) return 0;
@@ -57,7 +57,7 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
                     if(id>=total || ((raw>>24)&255)) return 0;
                     u32 imp=word(f+im+id*4);
                     u64 name=names+(imp>>9);
-                    if(!(imp&255) || (imp&511)>12 || name>=n || !memchr(f+name,0,n-name)) return 0;
+                    if(!(imp&255) || (imp&511)>imports || name>=n || !memchr(f+name,0,n-name)) return 0;
                     const char *sym=(const char*)f+name;
                     Library *lib=by_ordinal[imp&255];
                     value=lib?library_symbol(lib,sym):resolve(sym);
@@ -82,7 +82,7 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
 
 static const char *run(const byte *b,size_t n,char *arg) {
     used=0; output[0]=0;
-    if(!unpack(&b,&n)) return "Неподдерживаемая структура dylib или Framework.";
+    if(!unpack(&b,&n)) return output[0]?output:"Неподдерживаемая структура dylib или Framework.";
     u64 class_offset=0,class_bytes=0;
     if(n<32 || word(b)!=0xfeedfacf || word(b+4)!=0x100000c || (word(b+8)&0xffffff)>1 ||
        word(b+12)!=2 || !(word(b+24)&0x200000)) return "Нужен тонкий ARM64 Mach-O PIE для iOS.";
@@ -138,7 +138,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
             if(name>=size || !memchr(p+name,0,size-name)) return bad;
             const char *path=(const char*)p+name;
             ++lib;
-            if(lib>12) return bad;
+            if(lib>MAX_ORDINAL) return bad;
             if(!strncmp(path,"@rpath/",7)){
                 for(unsigned j=0;j<library_count;j++)
                     if(!strcmp(path,libraries[j].name)) by_ordinal[lib]=&libraries[j];
@@ -176,7 +176,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         if(mprotect(dst,s.size,PROT_READ|PROT_WRITE)) goto done;
         memcpy(dst,b+s.offset,s.bytes);
     }
-    if(fix && !link_image(mem,b+fix,len,seg,count)){
+    if(fix && !link_image(mem,b+fix,len,seg,count,lib)){
         result=output[0]?output:"Не поддерживается импорт или формат привязки dyld.";
         goto done;
     }
@@ -205,7 +205,7 @@ done:
 }
 #ifdef HOST_TEST
 int main(int argc,char **argv){
-    static byte data[80*1024*1024+44];
+    static byte data[80*1024*1024+12+4*MAX_LIBRARIES];
     size_t n=fread(data,1,sizeof data,stdin);
     puts(run(data,n,argc>1?argv[1]:""));
     for(int i=2;i<argc;i++) puts(tap(argv[i][0]-'0'));

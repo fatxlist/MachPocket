@@ -55,3 +55,8 @@ assert "MPUI1" not in run(score.replace(b"__objc_classlist",b"__not_a_class___")
 assert "MPUI1" not in run(score[:8]+struct.pack("<I",9)+score[12:])
 assert "_increasX" in run(score.replace(b"_increase",b"_increasX",1))
 print("Score class metadata, ARC calls, two library ordinals and UTF-16 passed")
+many=pathlib.Path("build/many.bin").read_bytes()
+result=run(many)
+assert "main → 91" in result,result
+assert "main →" not in run(many[:8]+struct.pack("<I",65)+many[12:])
+print("13 direct imports and 10 unused frameworks passed")
