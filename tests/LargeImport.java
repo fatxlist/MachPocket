@@ -14,6 +14,11 @@ public final class LargeImport {
             if(file.getChannel().size()!=atlas.payloadSize()) throw new AssertionError();
         }
         System.out.println("Streamed Atlas payload: "+atlas.payloadSize());
+        try{PackageFile.open(new File("build/runtime/Distant.ipa"));throw new AssertionError();}
+        catch(IOException e){
+            if(!e.getMessage().contains("Leaf.dylib (1) → _leaf")) throw e;
+        }
+        System.out.println("Distant import diagnostics passed");
         File dir=Files.createTempDirectory("import-test").toFile();
         final long[] last={-1};
         File ipa=PackageFile.copy(System.in,dir,-1,n->{

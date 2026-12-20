@@ -5,11 +5,30 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.7.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.8.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/MachPocket-0.7.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/cc965ba5496756c212aa15e7b9a5f48952540e33/v0.7.0/MachPocket-0.7.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/3125aab629d043b65ffa1f4056e16fcdbb82e5c0/v0.8.0/MachPocket-0.8.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/3125aab629d043b65ffa1f4056e16fcdbb82e5c0/v0.8.0/MachPocket-0.8.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+
+## System API checks
+
+[Download Relay.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/3125aab629d043b65ffa1f4056e16fcdbb82e5c0/v0.8.0/Relay.ipa) · [Test source](tests/Relay.c) · [Implementation](systems.h)
+
+Pick Relay.ipa and tap Run. A successful run prints `Relay / ARM64` and `main → 80`. Other return codes identify the failed check.
+
+| Code | Check |
+| --- | --- |
+| 1 | Parallel dispatch_apply_f with shared swift_once initialization |
+| 2 | zlib compression and decompression |
+| 3 | SQL query in memory |
+| 4 | iconv text conversion |
+| 5 | XML string operations |
+| 6 | CoreText font name and size |
+| 7 | Static PNG type and image count |
+| 8 | QuartzCore clock and 160 MiB zero-filled data section |
+
+If a dylib has unknown dependencies, MachPocket tries to read its chained imports. The report lists entry counts and up to eight sample symbols per library. The scan covers up to 262,144 entries in a table of up to 16 MiB at an offset up to 1 GiB. Seeking in a compressed archive may take time. Counts indicate imports, not runtime call frequency.
 
 ## Streaming library loading
 
@@ -19,7 +38,7 @@ Pick Atlas.ipa and tap Run. Expected output: `Atlas 🌍` and `main → 70`. The
 
 During import, MachPocket checks library headers and records ARM64 slice offsets. At launch, it streams the selected slices in 128 KiB chunks. Payloads up to 32 MiB go through SharedMemory. Larger payloads need extra disk space for the unpacked slices and the main binary. The isolated worker receives a read-only file descriptor and maps the data into memory. JNI reads that buffer directly.
 
-The total limit for library slices is 1 GiB. The native loader separately caps total library code and data ranges at 128 MiB, copying those segments into its own memory for binding and page protection. Large-file support does not guarantee system API compatibility.
+The total limit for library slices is 1 GiB. The loader reserves up to 512 MiB of virtual address space for library segments, including demand-zero pages. It copies at most 128 MiB of initialized code and data for binding and page protection. Large-file support does not guarantee system API compatibility.
 
 ## Swift ABI and JavaScriptCore string checks
 
@@ -68,7 +87,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.7.0 |
+| Feature | Support in 0.8.0 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
@@ -79,7 +98,11 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 | UI | Subset of `UIApplicationMain`, `UIWindow`, and `UIViewController`. Vertical stack of labels, buttons, and images. Three built-in symbols and standalone PNG/JPEG files from the bundle root |
 | Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
 | C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |
-| Swift ABI | `swift_slowAlloc` and `swift_slowDealloc` up to 16 MiB per allocation, serial `swift_once`, OS version query. `swift_retain`, `swift_release`, `swift_errorRetain`, and `swift_errorRelease` only for `nil` and MachPocket objects |
+| Swift ABI | `swift_slowAlloc` and `swift_slowDealloc` up to 16 MiB per allocation, thread-safe `swift_once`, OS version query. `swift_retain`, `swift_release`, `swift_errorRetain`, and `swift_errorRelease` only for `nil` and MachPocket objects |
+| Parallel work | Synchronous dispatch_apply_f with automatic queue and up to two threads for independent computation. Keep UI, SQLite and shared runtime objects on the main guest thread |
+| SQLite | In-memory databases using `:memory:`, prepared statements and selected binding, query and result functions. No file persistence or native extensions |
+| Compression and text | zlib compress, compress2, compressBound, uncompress, crc32, adler32 and zlibVersion. Android iconv. The libxml2 subset provides xmlStrdup, xmlStrlen, xmlStrcmp, xmlStrEqual and xmlFree without XML parsing |
+| QuartzCore, CoreText and ImageIO | CACurrentMediaTime, requested font name and size without rendering, static PNG structure checks and metadata without pixel decoding |
 | CoreFoundation | Short UTF-8 strings up to 255 bytes, UTF-16 length, retain and release for MachPocket objects |
 | CoreGraphics | DeviceRGB, premultiplied RGBA8 context up to 16 MiB, unantialiased rectangle fill and clear. No Metal |
 | JavaScriptCore | 10 `JSString` functions for creation, comparison, conversion, and lifetime management. No JS contexts or execution |
@@ -99,7 +122,9 @@ Preflight inspection reads headers and dependencies. Passing inspection does not
 
 ## Building
 
-Linux x64, JDK 21, Android SDK Platform 37.0, Build Tools 37.0.0, NDK r29, Clang and `ld64.lld` 18 or 19, Python 3, and `zip`. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`.
+[deps.sh](deps.sh) fetches [SQLite 3.50.4](https://sqlite.org/copyright.html) (public domain) and [zlib 1.3.1](https://zlib.net/zlib_license.html) (zlib license), verifies SHA-256 and compiles both for ARM64. The archives are cached in build/deps.
+
+Linux x64, JDK 21, Android SDK Platform 37.0, Build Tools 37.0.0, NDK r29, Clang and `ld64.lld` 18 or 19, Python 3, curl, tar, zip and unzip. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`.
 
 ```bash
 CLANG=clang-18 LD64=ld64.lld-18 bash build.sh

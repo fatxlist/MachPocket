@@ -116,7 +116,7 @@ with zipfile.ZipFile("Oversized.ipa","w",zipfile.ZIP_DEFLATED) as z:
 PY
 
 # A real 40 MiB file-backed __TEXT section, read at both ends by the guest.
-compile -x assembler - -o payload.o <<'ASM'
+"${CLANG:-clang-19}" -target arm64-apple-ios15 -c -x assembler - -o payload.o <<'ASM'
 .section __TEXT,__payload
 .globl _payload
 .private_extern _payload
@@ -151,4 +151,67 @@ struct.pack_into("<II",head,16,99,len(commands))
 with zipfile.ZipFile("Missing.ipa","w",zipfile.ZIP_DEFLATED) as z:
     z.write("Atlas","Payload/Atlas.app/Atlas")
     z.writestr("Payload/Atlas.app/Frameworks/Large.dylib",head+commands)
+PY
+
+# A tiny program plus a 160 MiB zero-filled section in a separate library.
+stub sql /usr/lib/libsqlite3.dylib '_sqlite3_open, _sqlite3_close, _sqlite3_prepare_v2, _sqlite3_column_int, _sqlite3_step, _sqlite3_finalize'
+stub xml /usr/lib/libxml2.2.dylib '_xmlStrdup, _xmlFree, _xmlStrlen, _xmlStrEqual'
+stub iconv /usr/lib/libiconv.2.dylib '_iconv_open, _iconv, _iconv_close'
+stub z /usr/lib/libz.1.dylib '_compress, _uncompress'
+stub media /System/Library/Frameworks/QuartzCore.framework/QuartzCore _CACurrentMediaTime
+stub font /System/Library/Frameworks/CoreText.framework/CoreText '_CTFontCreateWithName, _CTFontGetSize, _CTFontCopyPostScriptName'
+stub png /System/Library/Frameworks/ImageIO.framework/ImageIO '_CGImageSourceCreateWithData, _CGImageSourceGetType, _CGImageSourceGetCount'
+stub cfdata /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation '_CFDataCreate, _CFStringCreateWithCString, _CFStringGetCString'
+stub dispatch /usr/lib/libSystem.B.dylib '_dispatch_apply_f, _puts, _strcmp'
+python3 - <<'PY'
+import zlib,struct
+def chunk(name,data):
+    return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
+pixel=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",1,1,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(bytes([0,44,55,66,255])))+chunk(b"IEND",b"")
+open("pixel.h","w").write("static const unsigned char pixel[]={"+",".join(map(str,pixel))+"};")
+PY
+compile -x c - -o sparse.o <<'C'
+static volatile unsigned char arena[160*1024*1024];
+int sparse(void){
+    if(arena[0] || arena[sizeof arena-1]) return -1;
+    arena[sizeof arena-1]=80;
+    return arena[sizeof arena-1];
+}
+C
+link -dylib -install_name @rpath/Sparse.dylib -o Sparse.dylib sparse.o
+compile -I. ../../tests/Relay.c -o relay.o
+link -o Relay relay.o Sparse.dylib sql.tbd z.tbd iconv.tbd xml.tbd media.tbd font.tbd png.tbd cfdata.tbd systemswift.tbd dispatch.tbd
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile("Relay.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Relay","Payload/Relay.app/Relay")
+    z.write("Sparse.dylib","Payload/Relay.app/Frameworks/Sparse.dylib")
+PY
+# Position chained imports far beyond the header without adding a heap-sized fixture.
+python3 - <<'PY'
+import struct, zipfile
+from pathlib import Path
+lib=bytearray(Path("Mid.dylib").read_bytes())
+pos=32
+for _ in range(struct.unpack_from("<I",lib,16)[0]):
+    cmd,size=struct.unpack_from("<II",lib,pos)
+    if cmd==0x80000034:
+        off,n=struct.unpack_from("<II",lib,pos+8)
+        fix=lib[off:off+n]
+        far=40*1024*1024
+        struct.pack_into("<I",lib,pos+8,far)
+        break
+    pos+=size
+else:
+    raise RuntimeError("no fixup header")
+with zipfile.ZipFile("Distant.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Runtime","Payload/Runtime.app/Runtime")
+    with z.open("Payload/Runtime.app/Frameworks/Mid.dylib","w") as stream:
+        stream.write(lib)
+        remain=far-len(lib)
+        while remain>0:
+            chunk=min(65536,remain)
+            stream.write(bytes(chunk))
+            remain-=chunk
+        stream.write(fix)
 PY

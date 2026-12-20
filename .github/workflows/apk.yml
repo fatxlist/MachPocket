@@ -26,9 +26,10 @@ jobs:
           javac -d build/tests src/Plist.java src/PackageFile.java src/Compatibility.java src/Scene.java tests/PackageTest.java tests/LargeImport.java
           java -cp build/tests dev.machpocket.PackageTest
           python3 tests/large.py | java -Xmx48m -cp build/tests dev.machpocket.LargeImport
-          aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c -o build/check
+          bash deps.sh aarch64-linux-gnu-gcc
+          aarch64-linux-gnu-gcc -static -O2 -DHOST_TEST runner.c build/deps/*.o -o build/check
           python3 tests/runner.py qemu-aarch64 build/check
-          aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c -o build/bridge_runtime
+          aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c build/deps/*.o -o build/bridge_runtime
           qemu-aarch64 build/bridge_runtime
       - uses: actions/upload-artifact@v7
         with:
@@ -37,6 +38,7 @@ jobs:
             build/MachPocket.apk
             build/runtime/Wire.ipa
             build/runtime/Atlas.ipa
+            build/runtime/Relay.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa

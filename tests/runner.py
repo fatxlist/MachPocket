@@ -93,3 +93,8 @@ with open("build/atlas.bin","rb") as atlas:
     result=subprocess.check_output(sys.argv[1:],stdin=atlas,timeout=15).decode()
     assert "Atlas 🌍" in result and "main → 70" in result,result
 print("Atlas 40 MiB __TEXT passed")
+relay=pathlib.Path("build/relay.bin").read_bytes()
+result=run(relay)
+assert "Relay / ARM64" in result and "main → 80" in result,result
+assert "_sqlite3_opXX" in run(relay.replace(b"_sqlite3_open",b"_sqlite3_opXX"))
+print("Relay systems, parallel once and 160 MiB sparse data passed")

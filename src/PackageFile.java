@@ -123,8 +123,19 @@ final class PackageFile {
                 in.readFully(header,32,(int)commands);
                 try {
                     if(target==null) Compatibility.inspect(header);
-                    else Compatibility.inspect(header,target.available,target.imports,true);
-                } catch(IOException e){throw new IOException(reason+"\n"+e.getMessage(),e);}
+                    else {
+                        long sliceSize=length;
+                        Compatibility.inspect(header,target.available,target.imports,true,(pos,size)->{
+                            if(pos<header.length || pos>sliceSize-size || pos>LIB_BUDGET || size>16*MIB)
+                                throw new IOException("Offset outside slice or table larger than 16 MiB.");
+                            skip(in,pos-header.length);
+                            byte[] blob=new byte[size];
+                            in.readFully(blob);
+                            return blob;
+                        });
+                    }
+                } catch(InterruptedIOException e){throw e;}
+                catch(IOException e){throw new IOException(reason+"\n"+e.getMessage(),e);}
                 if(length>max) throw new IOException(reason+" ARM64 header read. Remaining budget: "+max/MIB+" MiB.");
                 target.slice=new Slice(target.entry,offset,(int)length);
                 return header;

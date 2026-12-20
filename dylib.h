@@ -34,6 +34,7 @@ static int load_library(Library *lib,const byte *b,size_t n){
        (word(b+8)&0xffffff)>1 || word(b+12)!=6) return 0;
     u64 end=32ULL+word(b+20), pos=32, bytes=0, start=0, length=0;
     unsigned syms=0,num=0,str=0,size=0,ios=0;
+    u64 initialized=0;
     if(end>n || word(b+16)>256) return 0;
     for(unsigned i=0;i<word(b+16);i++){
         if(!fits(pos,8,end)) return 0;
@@ -57,15 +58,17 @@ static int load_library(Library *lib,const byte *b,size_t n){
             struct segment seg={wide(p+24),wide(p+32),wide(p+40),wide(p+48),word(p+60)};
             lib->seg[lib->segments++]=seg;
             if(seg.prot==1 && !word(p+64)) break;
-            if(seg.addr!=seg.offset || seg.addr<lib->extent || (seg.addr&16383) ||
-               !seg.bytes || seg.size!=seg.bytes || !fits(seg.offset,seg.bytes,n)) return 0;
-            lib->extent=seg.addr+seg.bytes;
+            if(seg.addr<lib->extent || (seg.addr&16383) || !seg.size ||
+               !fits(seg.addr,seg.size,512u<<20) || seg.bytes>seg.size ||
+               !fits(seg.offset,seg.bytes,n)) return 0;
+            lib->extent=seg.addr+seg.size;
+            initialized+=seg.bytes;
             for(unsigned k=0;k<word(p+64);k++){
                 u32 type=word(p+72+80*k+64)&255;
                 if(type==9 || type==10 || (type>=17 && type<=22)) return 0;
             }
             if(seg.prot==3 && bytes) break;
-            if(bytes || word(p+60)!=5 || wide(p+24) || wide(p+40) ||
+            if(seg.size!=seg.bytes || bytes || word(p+60)!=5 || wide(p+24) || wide(p+40) ||
                len<152 || !word(p+64) || word(p+64)>(len-72)/80) return 0;
             bytes=wide(p+48);
             start=wide(p+104); length=wide(p+112);
@@ -110,17 +113,25 @@ static int load_library(Library *lib,const byte *b,size_t n){
         lib->exports[j].name=(const char*)b+str+word(p);
         lib->exports[j].offset=addr;
     }
-    static u64 mapped;
-    if(lib->extent>(128u<<20)-mapped){
-        snprintf(output,sizeof output,"Executable library segments exceed 128 MiB.");
+    static u64 mapped,reserved;
+    if(lib->extent>(512u<<20)-reserved) return 0;
+    reserved+=lib->extent;
+    if(initialized>(128u<<20)-mapped){
+        snprintf(output,sizeof output,"Initialized library segments exceed 128 MiB.");
         return 0;
     }
-    mapped+=lib->extent;
-    byte *code=mmap(NULL,lib->extent,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    mapped+=initialized;
+    byte *code=mmap(NULL,lib->extent,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(code==MAP_FAILED) return 0;
     for(unsigned i=0;i<lib->segments;i++){
         struct segment s=lib->seg[i];
-        if(s.prot!=1) memcpy(code+s.addr,b+s.offset,s.bytes);
+        if(s.prot==1) continue;
+        if(mprotect(code+s.addr,s.size,PROT_READ|PROT_WRITE)){
+            munmap(code,lib->extent);
+            return 0;
+        }
+        // Anonymous pages after the initialized prefix remain demand-zero.
+        if(s.bytes) memcpy(code+s.addr,b+s.offset,s.bytes);
     }
     __builtin___clear_cache((char*)code,(char*)code+bytes);
     if(mprotect(code,bytes,PROT_READ|PROT_EXEC)){munmap(code,lib->extent);return 0;}

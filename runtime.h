@@ -18,17 +18,38 @@ static void swift_free(void *ptr,size_t size,size_t mask){(void)size;(void)mask;
 #include "jsstring.h"
 #include "core.h"
 // Darwin uses a pointer-sized dispatch_once predicate with all bits set on completion.
-// Guest callbacks run serially inside one isolated worker.
+#include "systems.h"
 static void guest_once(intptr_t *token,void (*fn)(void *),void *context){
-    if(*token==-1) return;
-    if(*token || !fn){
+    intptr_t owner=(intptr_t)pthread_self();
+    intptr_t expected=0;
+    if(__atomic_compare_exchange_n(token,&expected,owner,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+        fn(context);
+        __atomic_store_n(token,-1,__ATOMIC_RELEASE);
+    } else if(expected==owner){
         bridge_error=1;
         snprintf(method_error,sizeof method_error,"Invalid or re-entrant call to swift_once.");
+    } else {
+        while(__atomic_load_n(token,__ATOMIC_ACQUIRE)!=-1) sched_yield();
+    }
+}
+typedef struct {void (*fn)(void *,size_t);void *context;size_t count;} Apply;
+static void *odd_iterations(void *opaque){
+    Apply *job=opaque;
+    for(size_t i=1;i<job->count;i+=2) job->fn(job->context,i);
+    return NULL;
+}
+// Synchronous dispatch_apply_f with automatic queue, for independent CPU work.
+static void guest_apply(size_t count,void *queue,void *context,void (*fn)(void *,size_t)){
+    if(queue || !fn || count>1000000){
+        bridge_error=1;
+        snprintf(method_error,sizeof method_error,"dispatch_apply_f requires the automatic queue and at most 1,000,000 iterations.");
         return;
     }
-    *token=1;
-    fn(context);
-    *token=-1;
+    pthread_t thread;
+    Apply job={fn,context,count};
+    int parallel=count>1 && !pthread_create(&thread,NULL,odd_iterations,&job);
+    for(size_t i=0;i<count;i+=parallel?2:1) fn(context,i);
+    if(parallel) pthread_join(thread,NULL);
 }
 typedef struct {intptr_t major,minor,patch;} GuestVersion;
 static GuestVersion guest_version(void){return (GuestVersion){15,0,0};}
@@ -45,8 +66,12 @@ static void error_drop(Object *o){
     release(o);
 }
 
+static int service_path(const char *path){
+    return !strcmp(path,SQL_PATH) || !strcmp(path,Z_PATH) || !strcmp(path,ICONV_PATH) ||
+        !strcmp(path,XML_PATH) || !strcmp(path,QUARTZ_PATH) || !strcmp(path,CT_PATH) || !strcmp(path,IO_PATH);
+}
 static int system_path(const char *path){
-    return !strcmp(path,CF_PATH) || !strcmp(path,CG_PATH) || !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
+    return service_path(path) || !strcmp(path,CF_PATH) || !strcmp(path,CG_PATH) || !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
         !strcmp(path,"/usr/lib/libobjc.A.dylib") ||
         !strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") ||
         !strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit") ||
@@ -54,6 +79,9 @@ static int system_path(const char *path){
         !strcmp(path,"/usr/lib/swift/libswiftCore.dylib");
 }
 static uintptr_t runtime_symbol(const char *path,const char *sym){
+    if(service_path(path)) return services(path,sym);
+    if(!strcmp(path,"/usr/lib/libSystem.B.dylib") && !strcmp(sym,"_dispatch_apply_f")) return (uintptr_t)guest_apply;
+    if(!strcmp(path,CF_PATH) && !strcmp(sym,"_CFDataCreate")) return (uintptr_t)cf_data;
     if(!strcmp(path,CF_PATH)) return cf_symbol(sym);
     if(!strcmp(path,CG_PATH)) return cg_symbol(sym);
     if(!strcmp(path,JSC_PATH)) return js_symbol(sym);

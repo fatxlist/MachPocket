@@ -73,7 +73,7 @@ public class PackageTest {
         if(!Compatibility.inspect(wire.program).contains("JavaScriptCore · chained import entries: 10")) throw new AssertionError();
         try{PackageFile.open(new File("build/runtime/Oversized.ipa"));throw new AssertionError();}
         catch(IOException e){
-            if(!e.getMessage().contains("Leaf.dylib") || !e.getMessage().contains("_mid")) throw e;
+            if(!e.getMessage().contains("Leaf.dylib") || !e.getMessage().contains("_mid") || !e.getMessage().contains("_leaf")) throw e;
         }
         try{PackageFile.open(new File("build/runtime/Missing.ipa"));throw new AssertionError();}
         catch(IOException e){
@@ -82,6 +82,8 @@ public class PackageTest {
         }
         PackageFile atlas=PackageFile.open(new File("build/runtime/Atlas.ipa"));
         try(FileOutputStream file=new FileOutputStream("build/atlas.bin")){atlas.writePayload(file.getChannel());}
+        PackageFile relay=PackageFile.open(new File("build/runtime/Relay.ipa"));
+        Files.write(Paths.get("build/relay.bin"),relay.payload());
         System.out.println("Package tests passed");
     }
 }

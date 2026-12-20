@@ -9,6 +9,10 @@ import java.util.*;
 
 final class Compatibility {
     private static final Set<String> LIBS=new HashSet<>(Arrays.asList(
+        "/usr/lib/libsqlite3.dylib","/usr/lib/libz.1.dylib","/usr/lib/libiconv.2.dylib","/usr/lib/libxml2.2.dylib",
+        "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
+        "/System/Library/Frameworks/CoreText.framework/CoreText",
+        "/System/Library/Frameworks/ImageIO.framework/ImageIO",
         "/usr/lib/libc++.1.dylib","/usr/lib/swift/libswiftCore.dylib",
         "/usr/lib/libSystem.B.dylib","/usr/lib/libobjc.A.dylib",
         "/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore",
@@ -26,6 +30,10 @@ final class Compatibility {
         return inspect(data,libraries,required,false);
     }
     static String inspect(byte[] data,Set<String> libraries,Set<String> required,boolean dylib) throws IOException {
+        return inspect(data,libraries,required,dylib,null);
+    }
+    interface FixupReader { byte[] read(int offset,int size) throws IOException; }
+    static String inspect(byte[] data,Set<String> libraries,Set<String> required,boolean dylib,FixupReader reader) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         IOException invalid=new IOException("Corrupted Mach-O header.");
         if(data.length<32 || b.getInt(0)!=0xfeedfacf || b.getInt(4)!=0x100000c ||
@@ -75,6 +83,14 @@ final class Compatibility {
         String optional=weak.isEmpty()?"":"\nUnimplemented weak imports: "+
             String.join(", ",weak);
         String symbols=imports(b,fix,fixSize,ordinals);
+        if(!missing.isEmpty() && reader!=null && fix>=end && fixSize>=28){
+            try {
+                byte[] blob=reader.read(fix,fixSize);
+                symbols=imports(ByteBuffer.wrap(blob).order(ByteOrder.LITTLE_ENDIAN),0,blob.length,ordinals);
+                if(symbols.isEmpty()) symbols="\nEmpty or unsupported chained import table.";
+            } catch(java.io.InterruptedIOException e){throw e;}
+            catch(IOException e){symbols="\nCould not read import table: "+e.getMessage();}
+        }
         if(!missing.isEmpty()) throw new IOException("Unsupported required dependencies ("+missing.size()+")\n"+
                 String.join(", ",missing)+optional+"\nRecognized: "+String.join(", ",libs)+symbols);
         return "ARM64  ·  iOS  ·  "+((data.length+1023)/1024)+" KiB\n"+
@@ -84,7 +100,7 @@ final class Compatibility {
 
     // Diagnostics only. Inspect uncompressed chained imports within the fixup blob.
     private static String imports(ByteBuffer b,int start,int length,List<String> names){
-        if(start<32 || length<28 || start>b.capacity()-length || b.getInt(start)!=0 ||
+        if((start!=0 && start<32) || length<28 || start>b.capacity()-length || b.getInt(start)!=0 ||
            b.getInt(start+24)!=0) return "";
         int format=b.getInt(start+20),step=format==1?4:format==2?8:format==3?16:0;
         int table=b.getInt(start+8),strings=b.getInt(start+12),count=b.getInt(start+16);
@@ -98,17 +114,21 @@ final class Compatibility {
                 if((b.getInt(start+table+i*step)&(format==3?65535:255))==jsOrdinal) references++;
             js="\nJavaScriptCore · chained import entries: "+references;
         }
+        boolean detailed=start==0;
+        Map<String,Integer> totals=new LinkedHashMap<>();
         Map<String,List<String>> samples=new LinkedHashMap<>();
-        for(int i=0;i<Math.min(count,8192) && samples.size()<=16;i++){
+        int scanned=Math.min(count,detailed?262144:8192);
+        for(int i=0;i<scanned && (detailed || samples.size()<16);i++){
             int p=start+table+i*step,raw=b.getInt(p);
             int ordinal=raw&(format==3?65535:255);
             if(ordinal<1 || ordinal>names.size()) continue;
             String name=names.get(ordinal-1);
-            if(Arrays.asList("libSystem.B.dylib","libobjc.A.dylib","Foundation","UIKit").contains(name)) continue;
+            if(!detailed && Arrays.asList("libSystem.B.dylib","libobjc.A.dylib","Foundation","UIKit").contains(name)) continue;
+            totals.put(name,totals.getOrDefault(name,0)+1);
             int off=format==3?b.getInt(p+4):raw>>>9;
             if(off<0 || off>=length-strings) continue;
             List<String> list=samples.computeIfAbsent(name,k->new ArrayList<>());
-            if(list.size()>=4) continue;
+            if(list.size()>=(detailed?8:4)) continue;
             int pos=start+strings+off,end=pos;
             while(end<start+length && end-pos<96 && b.get(end)>32 && b.get(end)<127) end++;
             if(end>pos && end<start+length && (b.get(end)==0 || end-pos==96))
@@ -116,8 +136,13 @@ final class Compatibility {
         }
         StringBuilder text=new StringBuilder();
         samples.forEach((name,list)->{
-            if(!list.isEmpty()) text.append("\n").append(name).append(" → ").append(String.join(", ",list));
+            if(text.length()>48000) return;
+            text.append("\n").append(name);
+            if(detailed) text.append(" (").append(totals.get(name)).append(")");
+            text.append(" → ").append(String.join(", ",list));
         });
+        if(text.length()>48000) text.append("\nList truncated.");
+        if(detailed) js+="\nImport records scanned: "+scanned+" of "+count;
         return js+(text.length()==0?"":"\nSample imports"+text);
     }
 }
