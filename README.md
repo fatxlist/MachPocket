@@ -5,15 +5,17 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.8.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.8.1** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/3125aab629d043b65ffa1f4056e16fcdbb82e5c0/v0.8.0/MachPocket-0.8.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/3125aab629d043b65ffa1f4056e16fcdbb82e5c0/v0.8.0/MachPocket-0.8.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/9da8fb795305ec469969b30d52c6c3131ad10d94/v0.8.1/MachPocket-0.8.1-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/9da8fb795305ec469969b30d52c6c3131ad10d94/v0.8.1/MachPocket-0.8.1.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
 
 ## System API checks
 
 [Download Relay.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/3125aab629d043b65ffa1f4056e16fcdbb82e5c0/v0.8.0/Relay.ipa) · [Test source](tests/Relay.c) · [Implementation](systems.h)
+
+Version 0.8.1 handles embedded and trailing NUL bytes in UTF-8 input before forwarding text to Android iconv. To retest code 4, use the same Relay.ipa from 0.8.0.
 
 Pick Relay.ipa and tap Run. A successful run prints `Relay / ARM64` and `main → 80`. Other return codes identify the failed check.
 
@@ -87,7 +89,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.8.0 |
+| Feature | Support in 0.8.1 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |

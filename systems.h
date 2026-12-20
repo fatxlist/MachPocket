@@ -63,6 +63,66 @@ static double media_time(void){
     if(clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
     return (double)t.tv_sec+(double)t.tv_nsec/1e9;
 }
+// Some Bionic versions feed mbrtoc32's zero result for U+0000 directly
+// into the input cursor. Split UTF-8 at NUL so every byte is consumed once.
+typedef struct { iconv_t handle; unsigned zero_width; } TextConverter;
+static int encoding_is(const char *s,const char *name){
+    for(;*s;s++){
+        if(*s=='-' || *s=='_' || *s==' ') continue;
+        int c=*s;
+        if(c>='a' && c<='z') c-='a'-'A';
+        if(!*name || c!=*name++) return 0;
+    }
+    return !*name;
+}
+static TextConverter *text_open(const char *to,const char *from){
+    TextConverter *c=malloc(sizeof *c);
+    if(!c) return (void*)-1;
+    c->handle=iconv_open(to,from);
+    if(c->handle==(iconv_t)-1){free(c);return (void*)-1;}
+    c->zero_width=0;
+    if(encoding_is(from,"UTF8")){
+        if(encoding_is(to,"UTF8") || encoding_is(to,"ASCII") || encoding_is(to,"USASCII")) c->zero_width=1;
+        if(encoding_is(to,"UTF16LE") || encoding_is(to,"UTF16BE")) c->zero_width=2;
+        if(encoding_is(to,"UTF32LE") || encoding_is(to,"UTF32BE")) c->zero_width=4;
+    }
+    return c;
+}
+static int text_close(TextConverter *c){
+    int result=iconv_close(c->handle);
+    free(c);
+    return result;
+}
+static size_t text_convert(TextConverter *c,char **src,size_t *left,char **dst,size_t *space){
+    if(!src || !*src) return iconv(c->handle,NULL,NULL,dst,space);
+    if(!c->zero_width) return iconv(c->handle,src,left,dst,space);
+    size_t converted=0;
+    while(*left){
+        char *zero=memchr(*src,0,*left);
+        size_t chunk=zero?(size_t)(zero-*src):*left;
+        if(chunk){
+            size_t remaining=chunk;
+            size_t count=iconv(c->handle,src,&remaining,dst,space);
+            *left-=chunk-remaining;
+            if(count==(size_t)-1 || remaining) return (size_t)-1;
+            converted+=count;
+        }
+        if(!zero) break;
+        if(*space<c->zero_width){
+            // Let the platform set E2BIG without feeding it a zero byte.
+            char ch='A',*probe=&ch;
+            size_t n=1;
+            return iconv(c->handle,&probe,&n,dst,space);
+        }
+        memset(*dst,0,c->zero_width);
+        *dst+=c->zero_width;
+        *space-=c->zero_width;
+        ++*src;
+        --*left;
+    }
+    return converted;
+}
+
 static int xml_len(const char *s){return s?(int)strlen(s):0;}
 static int xml_compare(const char *a,const char *b){return a==b?0:!a?-1:!b?1:strcmp(a,b);}
 static int xml_equal(const char *a,const char *b){return !xml_compare(a,b);}
@@ -141,10 +201,9 @@ static uintptr_t services(const char *path,const char *sym){
         EXPORT(sqlite3_column_int);EXPORT(sqlite3_column_int64);EXPORT(sqlite3_column_text);
         EXPORT(sqlite3_column_count);EXPORT(sqlite3_changes);EXPORT(sqlite3_free);EXPORT(sqlite3_libversion);
     } else if(!strcmp(path,ICONV_PATH)){
-        EXPORT(iconv_open);EXPORT(iconv);EXPORT(iconv_close);
-        if(!strcmp(sym,"_libiconv_open")) return (uintptr_t)iconv_open;
-        if(!strcmp(sym,"_libiconv")) return (uintptr_t)iconv;
-        if(!strcmp(sym,"_libiconv_close")) return (uintptr_t)iconv_close;
+        if(!strcmp(sym,"_iconv_open") || !strcmp(sym,"_libiconv_open")) return (uintptr_t)text_open;
+        if(!strcmp(sym,"_iconv") || !strcmp(sym,"_libiconv")) return (uintptr_t)text_convert;
+        if(!strcmp(sym,"_iconv_close") || !strcmp(sym,"_libiconv_close")) return (uintptr_t)text_close;
     } else if(!strcmp(path,XML_PATH)){
         if(!strcmp(sym,"_xmlStrlen")) return (uintptr_t)xml_len;
         if(!strcmp(sym,"_xmlStrdup")) return (uintptr_t)xml_dup;

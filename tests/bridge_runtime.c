@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Build as an independent ARM64 executable to check worker-owned references.
+#include <assert.h>
+#include <iconv.h>
+#include <string.h>
+#include <errno.h>
+// Fail even on glibc if the bridge sends a UTF-8 NUL to the backend.
+static size_t checked_iconv(iconv_t cd,char **src,size_t *left,char **dst,size_t *room){
+    if(src && *src) assert(!memchr(*src,0,*left));
+    return iconv(cd,src,left,dst,room);
+}
+#define iconv checked_iconv
 #define HOST_TEST
 #define main runner_main
 #include "../runner.c"
 #undef main
-#include <assert.h>
+#undef iconv
 
 static long token;
 static int calls;
@@ -15,6 +25,22 @@ static void task(void *values,size_t i){
 }
 
 int main(void){
+    TextConverter *c=text_open("UTF-8","UTF-8");
+    assert(c!=(void*)-1);
+    char input[]="A\0\0Я🌍",buf[40]={0},*src=input,*dst=buf;
+    size_t left=sizeof input,room=1;
+    assert(text_convert(c,&src,&left,&dst,&room)==(size_t)-1 && errno==E2BIG);
+    assert(left==sizeof input-1 && src==input+1 && dst==buf+1 && room==0);
+    room=left;
+    assert(text_convert(c,&src,&left,&dst,&room)==0 && !left && !room);
+    assert(!memcmp(buf,input,sizeof input) && dst==buf+sizeof input);
+    assert(!text_convert(c,NULL,NULL,NULL,NULL));
+    char invalid[]={0,(char)0xff};
+    src=invalid;dst=buf;left=sizeof invalid;room=sizeof buf;
+    assert(text_convert(c,&src,&left,&dst,&room)==(size_t)-1 && errno==EILSEQ);
+    assert(src==invalid+1 && left==1 && dst==buf+1);
+    assert(!text_close(c));
+    puts("UTF-8 embedded and terminal NUL, E2BIG retry and invalid input passed");
     pthread_t workers[4]={0};
     guest_apply(4,NULL,workers,task);
     assert(calls==1 && token==-1 && !pthread_equal(workers[0],workers[1]));
