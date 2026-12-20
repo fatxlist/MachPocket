@@ -5,13 +5,19 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.4** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.4.1** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-**[Скачать APK 0.4](https://raw.githubusercontent.com/fatxlist/MachPocket/bd772c7472f8ef9f06b3402cdefc7d6b2637ced1/v0.4.0/MachPocket-0.4-arm64.apk)** · [Релиз и SHA-256](https://github.com/fatxlist/MachPocket/releases/tag/v0.4.0) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
+[Скачать APK](https://raw.githubusercontent.com/fatxlist/MachPocket/753be523a9e9490c7e1ef486cea28266ac1f45eb/v0.4.1/MachPocket-0.4.1-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/753be523a9e9490c7e1ef486cea28266ac1f45eb/v0.4.1/MachPocket-0.4.1.sha256) · [Пример Pulse](example/Pulse.m) · [Пример Orbit](example/Orbit.c) · [Как собрать](#сборка)
 
-## Что нового в 0.4
+## Импорт больших IPA в 0.4.1
+
+Лимит 512 МиБ для архива снят. MachPocket копирует IPA в кэш блоками по 256 КиБ и оставляет резерв 128 МиБ. Для файла размером 1 ГиБ понадобится около 1,13 ГиБ свободного места. Копирование можно отменить. При сохранении в библиотеку временная копия становится постоянной.
+
+Лимит запуска относится к выбранному срезу ARM64 и составляет 64 МиБ. Если файл не запускается, нажмите «Сохранить отчёт». Тест импорта с ресурсом 513 МиБ выполняется в CI с ограничением Java 48 МиБ.
+
+## Примеры версии 0.4
 
 Новый пример [Score](example/Score.m) использует два класса Objective-C, объявленные через `@implementation`. Их описание и адреса методов загрузчик читает из Mach-O. Счётчик хранится в поле объекта. Для сложения и вычитания программа вызывает разные библиотеки из IPA.
 
@@ -32,10 +38,10 @@ Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupporte
 
 ## Что запускается
 
-| Возможность | Поддержка в 0.4 |
+| Возможность | Поддержка в 0.4.1 |
 | --- | --- |
-| Исполняемый файл | ARM64 Mach-O PIE для iOS с LC_MAIN, тонкий или Fat32/Fat64, до 64 МиБ до выбора среза |
-| IPA | До 512 МиБ, один пакет .app. Имя программы из CFBundleExecutable, при отсутствии — имя папки без .app |
+| Исполняемый файл | ARM64 Mach-O PIE для iOS с LC_MAIN, тонкий или Fat32/Fat64, до 64 МиБ на срез ARM64 |
+| IPA | По свободному месту, до 100 000 записей, один пакет .app. Имя программы из CFBundleExecutable, при отсутствии — имя папки без .app |
 | Консоль | `puts`, `strlen`, `strcmp`, один аргумент, до 16 КиБ вывода |
 | Objective-C | Отдельные вызовы objc_msgSend, создание класса и регистрация обработчика через class_addMethod. До 16 прямых подклассов NSObject и 16 методов экземпляра на класс, размер экземпляра до 256 байт |
 | ARC | Часть операций retain, release, storeStrong и возврата объектов. Память пула из 4096 объектов освобождается только при выходе из процесса |
