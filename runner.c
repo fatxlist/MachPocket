@@ -24,8 +24,10 @@ static int line(const char *s) {
 #include "bridge.h"
 struct segment { u64 addr, size, offset, bytes; unsigned prot; };
 #define BASE 0x100000000ULL
-#define LIMIT (16u<<20)
+#define LIMIT (64u<<20)
 static int fits(u64 off,u64 len,u64 n) { return off<=n && len<=n-off; }
+
+#include "dylib.h"
 
 // Import format DYLD_CHAINED_IMPORT and pointers DYLD_CHAINED_PTR_64 / 64_OFFSET.
 static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, unsigned count) {
@@ -54,10 +56,13 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
                     if(id>=total || ((raw>>24)&255)) return 0;
                     u32 imp=word(f+im+id*4);
                     u64 name=names+(imp>>9);
-                    if(!(imp&255) || (imp&511)>4 || name>=n || !memchr(f+name,0,n-name)) return 0;
+                    if(!(imp&255) || (imp&511)>5 || name>=n || !memchr(f+name,0,n-name)) return 0;
                     const char *sym=(const char*)f+name;
-                    value=resolve(sym);
-                    if(!value) return 0;
+                    value=(imp&255)==guest_lib.ordinal?library_symbol(sym):resolve(sym);
+                    if(!value){
+                        snprintf(output,sizeof output,"Не поддерживается символ %.180s",sym);
+                        return 0;
+                    }
                 } else {
                     u64 target=(raw&0xfffffffffULL)-(fmt==2?BASE:0);
                     if(target>=LIMIT || ((raw>>36)&255)) return 0;
@@ -75,6 +80,12 @@ static int link_image(byte *mem, const byte *f, size_t n, struct segment *seg, u
 
 static const char *run(const byte *b,size_t n,char *arg) {
     used=0; output[0]=0;
+    if(n>=12 && word(b)==0x3344504d){
+        u64 program=word(b+4),library=word(b+8);
+        if(program+library+12!=n || library>(4u<<20) || !load_library(b+12+program,library))
+            return "Неподдерживаемая структура dylib.";
+        b+=12; n=program;
+    }
     if(n<32 || word(b)!=0xfeedfacf || word(b+4)!=0x100000c || (word(b+8)&0xffffff)>1 ||
        word(b+12)!=2 || !(word(b+24)&0x200000)) return "Нужен тонкий ARM64 Mach-O PIE для iOS.";
     u32 commands=word(b+16);
@@ -120,7 +131,9 @@ static const char *run(const byte *b,size_t n,char *arg) {
             u32 name=word(p+8);
             if(name>=size || !memchr(p+name,0,size-name)) return bad;
             const char *path=(const char*)p+name;
-            if(++lib>4 || (strcmp(path,"/usr/lib/libSystem.B.dylib") &&
+            ++lib;
+            if(guest_lib.name && !strcmp(path,guest_lib.name)){ guest_lib.ordinal=lib; break; }
+            if(lib>5 || (strcmp(path,"/usr/lib/libSystem.B.dylib") &&
                 strcmp(path,"/usr/lib/libobjc.A.dylib") &&
                 strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") &&
                 strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit"))) unsupported=1;
@@ -152,7 +165,7 @@ static const char *run(const byte *b,size_t n,char *arg) {
         memcpy(dst,b+s.offset,s.bytes);
     }
     if(fix && !link_image(mem,b+fix,len,seg,count)){
-        result="Не поддерживается импорт или формат привязки dyld.";
+        result=output[0]?output:"Не поддерживается импорт или формат привязки dyld.";
         goto done;
     }
     for(unsigned i=0;i<count;i++){
@@ -165,8 +178,9 @@ static const char *run(const byte *b,size_t n,char *arg) {
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};
     typedef int (*Start)(int,char**,char**,char**);
     int status=((Start)(mem+entry))(*arg?2:1,argv,empty,empty);
+    if(bridge_error){result=bridge_reason();goto done;}
     if(window && !status) return snapshot(); // Retain code for target/action until worker exits.
-    if(unsupported){ result=snapshot(); goto done; }
+
     if(used<sizeof output-64) snprintf(output+used,sizeof output-used,"\nmain → %d",status);
     result=output;
 done:
@@ -175,7 +189,7 @@ done:
 }
 #ifdef HOST_TEST
 int main(int argc,char **argv){
-    static byte data[8*1024*1024];
+    static byte data[36*1024*1024+12];
     size_t n=fread(data,1,sizeof data,stdin);
     puts(run(data,n,argc>1?argv[1]:""));
     for(int i=2;i<argc;i++) puts(tap(argv[i][0]-'0'));

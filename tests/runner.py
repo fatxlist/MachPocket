@@ -29,3 +29,17 @@ for frame,(icon,taps) in zip(frames,[("heart","000"),("star","001"),("bolt","002
     assert frame.startswith(f"I00 {icon}.fill\nL01 Pulse   /   {taps}\nB02 Ещё один\nB03 Сбросить\n"),frame
 assert "Нет такой кнопки" in run(pulse,"x","9")
 print("Pulse callbacks passed")
+assert "Hello World\n\nmain → 0" in run(pathlib.Path("build/assets/Hello").read_bytes())
+linked=pathlib.Path("build/Linked").read_bytes()
+lib=pathlib.Path("build/Scale.dylib").read_bytes()
+packed=struct.pack("<4sII",b"MPD3",len(linked),len(lib))+linked+lib
+assert "main → 42" in run(packed),run(packed)
+assert "main →" not in run(packed[:-1])
+assert "main →" not in run(linked)
+print("Foundation NSLog and local dylib passed")
+payload=pathlib.Path("build/payload.bin")
+if payload.exists():
+    assert payload.read_bytes()==packed
+    assert "main → 42" in run(payload.read_bytes())
+assert "badText:" in run(pulse.replace(b"setText:",b"badText:"))
+assert "_nope" in run(data.replace(b"_puts",b"_nope"))

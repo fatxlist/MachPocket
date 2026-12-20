@@ -13,11 +13,14 @@ final class Compatibility {
         "/System/Library/Frameworks/Foundation.framework/Foundation",
         "/System/Library/Frameworks/UIKit.framework/UIKit"));
     static String inspect(byte[] data) throws IOException {
+        return inspect(data,"");
+    }
+    static String inspect(byte[] data,String library) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         IOException invalid=new IOException("Повреждён заголовок Mach-O.");
         if(data.length<32 || b.getInt(0)!=0xfeedfacf || b.getInt(4)!=0x100000c ||
            (b.getInt(8)&0xffffff)>1 || b.getInt(12)!=2 || (b.getInt(24)&0x200000)==0)
-            throw new IOException("Нужен один исполняемый ARM64 Mach-O PIE. Fat и arm64e не поддерживаются.");
+            throw new IOException("Нужен один исполняемый ARM64 Mach-O PIE. Срезы arm64e не поддерживаются.");
         int end=32+b.getInt(20),n=b.getInt(16),p=32;
         if(end<32 || end>data.length || n<1 || n>1024) throw invalid;
         boolean ios=false,main=false,encrypted=false;
@@ -39,7 +42,7 @@ final class Compatibility {
                 if(j==len || j-off==512) throw invalid;
                 String path=new String(data,p+off,j-off,StandardCharsets.UTF_8);
                 String name=path.substring(path.lastIndexOf('/')+1);
-                if(!LIBS.contains(path) || cmd!=12) missing.add(name);
+                if((!LIBS.contains(path) && (library.isEmpty() || !path.equals(library))) || cmd!=12) missing.add(name);
                 else libs.add(name);
             }
             p+=len;

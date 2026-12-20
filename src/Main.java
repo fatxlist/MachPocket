@@ -20,7 +20,14 @@ public final class Main extends Activity {
     private EditText arg;
     private Session active;
     private ScrollView root;
-    private LinearLayout stage;
+    private LinearLayout stage, library;
+    private Button hello,linked,export;
+    private Dialog fullscreen;
+    private File temporary;
+    private PackageFile current;
+    private String report="MachPocket 0.3";
+    private SharedPreferences saved;
+    private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
     private GradientDrawable shape(int color) {
         GradientDrawable s=new GradientDrawable(); s.setColor(color); s.setCornerRadius(dp(16)); return s;
@@ -44,12 +51,21 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.2",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.3",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
-        label("Запуск ARM64-программ без образа iOS. Поддерживаются отдельные функции UIKit и Foundation.",16,muted,6);
-        pulse=action("Открыть Pulse  ·  кнопки и графика",mint,ink);
-        pulse.setOnClickListener(v->launch(null,"Pulse.ipa"));
-        pick=action("Выбрать IPA или Mach-O",0xff233449,white);
+        label("Программы ARM64 для iOS на Android. Поддержка системных функций ограничена.",16,muted,6);
+        pick=action("Выбрать IPA или Mach-O",mint,ink);
+        label("БИБЛИОТЕКА",13,mint,26).setLetterSpacing(.10f);
+        this.saved=getSharedPreferences("library",MODE_PRIVATE);
+        library=new LinearLayout(this); library.setOrientation(LinearLayout.VERTICAL);
+        add(library,8); refreshLibrary();
+        label("ПРИМЕРЫ",13,mint,26).setLetterSpacing(.10f);
+        pulse=action("Pulse   ·   интерфейс и нажатия",0xff233449,white);
+        pulse.setOnClickListener(v->launch(null,"Pulse.ipa",null));
+        hello=action("Hello World   ·   Objective-C",0xff233449,white);
+        hello.setOnClickListener(v->launch(null,"Hello",null));
+        linked=action("Linked   ·   библиотека dylib",0xff233449,white);
+        linked.setOnClickListener(v->launch(null,"Linked.ipa",null));
         label("КОНСОЛЬ",13,mint,26).setLetterSpacing(.10f);
         arg=new EditText(this); arg.setHint("Аргумент  •  для Orbit от 1 до 9"); arg.setTextSize(16);
         arg.setSingleLine(); arg.setHintTextColor(muted); arg.setTextColor(white);
@@ -59,73 +75,187 @@ public final class Main extends Activity {
         demo=action("Запустить пример Orbit",0xff233449,white);
         pick.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),1));
-        demo.setOnClickListener(v->launch(null,"Orbit.ipa"));
-        stage=new LinearLayout(this);
-        stage.setOrientation(LinearLayout.VERTICAL);
-        stage.setBackground(shape(0xff152130)); stage.setPadding(dp(20),dp(24),dp(20),dp(24));
-        add(stage,20); stage.setVisibility(View.GONE);
+        demo.setOnClickListener(v->launch(null,"Orbit.ipa",null));
         status=label("ВЫВОД",13,mint,26); status.setLetterSpacing(.10f);
         output=label("Здесь появится результат программы.",13,white,10);
         output.setTypeface(Typeface.MONOSPACE); output.setTextIsSelectable(true);
         output.setBackground(shape(0xff152130)); output.setPadding(dp(14),dp(16),dp(14),dp(16));
         output.setMinHeight(dp(96));
-        label("Исполняемый файл до 8 МиБ. Только доверенные сборки. Каждый вызов ограничен четырьмя секундами.",14,muted,16);
+        export=action("Сохранить отчёт",0xff233449,white);
+        export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MachPocket-report.txt"),2));
+        label("До 32 МиБ на программу и 128 МиБ на IPA. Только доверенные сборки. Лимит вызова — 4 секунды.",14,muted,16);
+        label("Hello World © 2018–2022 Mike Donaghy · MIT",13,muted,14).setOnClickListener(v->{
+            try {
+                String license=new String(PackageFile.read(getAssets().open("HELLO-LICENSE.txt"),8192),StandardCharsets.UTF_8);
+                new AlertDialog.Builder(this).setMessage(license).setPositiveButton("ОК",null).show();
+            } catch(IOException ignored) {}
+        });
     }
+    private void refreshLibrary(){
+        library.removeAllViews();
+        if(saved.getAll().isEmpty()){
+            TextView hint=new TextView(this); hint.setTextColor(muted); hint.setTextSize(15);
+            hint.setText("Выберите файл и нажмите «Сохранить», чтобы запускать его отсюда.");
+            library.addView(hint);
+        }
+        for(String id:new java.util.TreeSet<>(saved.getAll().keySet())){
+            String name=saved.getString(id,"Mach-O");
+            File file=new File(getFilesDir(),id);
+            LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+            Button run=new Button(this); run.setText(name); run.setAllCaps(false); run.setMaxLines(2);
+            run.setTextColor(white); run.setBackground(shape(0xff233449));
+            run.setOnClickListener(v->launch(null,null,file));
+            row.addView(run,new LinearLayout.LayoutParams(0,-2,1));
+            Button remove=new Button(this); remove.setText("×"); remove.setTextColor(muted);
+            remove.setTextSize(24); remove.setContentDescription("Удалить "+name); remove.setBackgroundColor(ink);
+            remove.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Удалить из библиотеки?")
+                .setMessage(name+"\nИсходный файл останется на устройстве.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,i)->{
+                    if(file.delete() || !file.exists()){
+                        saved.edit().remove(id).apply(); refreshLibrary();
+                    } else toast("Не удалось удалить копию.");
+                }).show());
+            row.addView(remove,new LinearLayout.LayoutParams(dp(54),dp(58))); library.addView(row);
+        }
+    }
+    private void toast(String message){ Toast.makeText(this,message,Toast.LENGTH_SHORT).show(); }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if (request==1 && result==RESULT_OK && data!=null && data.getData()!=null)
-            launch(data.getData(),null);
+        if(result!=RESULT_OK || data==null || data.getData()==null) return;
+        Uri uri=data.getData();
+        if(request==1) launch(uri,null,null);
+        if(request==2) {
+            String log=report;
+            new Thread(()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null) throw new IOException();
+                    out.write(log.getBytes(StandardCharsets.UTF_8));
+                    runOnUiThread(()->toast("Отчёт сохранён"));
+                } catch(Exception e){runOnUiThread(()->toast("Не удалось сохранить отчёт"));}
+            }).start();
+        }
     }
     private void busy(boolean b) {
-        pick.setEnabled(!b); demo.setEnabled(!b); pulse.setEnabled(!b); arg.setEnabled(!b);
+        for(View v:new View[]{pick,demo,pulse,hello,linked,export,arg}) v.setEnabled(!b);
+        for(int i=0;i<library.getChildCount();i++){
+            View row=library.getChildAt(i);
+            if(row instanceof LinearLayout) for(int j=0;j<2;j++) ((LinearLayout)row).getChildAt(j).setEnabled(!b);
+        }
         status.setText(b?"ПРОВЕРКА…":"ВЫВОД");
     }
     private void closeSession() {
         if(active!=null) active.close();
         active=null;
-        stage.removeAllViews(); stage.setVisibility(View.GONE);
-        output.setVisibility(View.VISIBLE); status.setVisibility(View.VISIBLE);
+        if(fullscreen!=null) fullscreen.dismiss();
+        fullscreen=null; stage=null;
+        if(temporary!=null) temporary.delete();
+        temporary=null; current=null; images.clear();
     }
-    private void launch(Uri uri,String sample) {
+    private void launch(Uri uri,String sample,File installed) {
         closeSession(); busy(true); output.setText("Чтение файла…");
+        report="MachPocket 0.3  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
         byte[] param=arg.getText().toString().getBytes(StandardCharsets.UTF_8);
         new Thread(()->{
+            File source=installed;
             try {
-                InputStream in=uri==null?getAssets().open(sample):getContentResolver().openInputStream(uri);
-                if (in==null) throw new IOException("Не удалось открыть файл.");
-                byte[] program=PackageFile.load(in);
-                String report=Compatibility.inspect(program);
+                if(source==null){
+                    InputStream in=uri==null?getAssets().open(sample):getContentResolver().openInputStream(uri);
+                    if(in==null) throw new IOException("Не удалось открыть файл.");
+                    source=PackageFile.copy(in,getCacheDir());
+                }
+                PackageFile app=PackageFile.open(source);
+                if(app.title.equals("Mach-O")) app.title=sample!=null?sample:"Mach-O · "+app.program.length+" Б";
+                String meta=app.title+" "+app.version+"\n"+app.bundle+"\n";
+                String details;
+                try {details=meta+Compatibility.inspect(app.program,app.importName);}
+                catch(IOException e){ throw new IOException(meta+e.getMessage()); }
                 runOnUiThread(()->{
-                    if(isDestroyed() || isFinishing()) return;
-                    if(uri==null) start(program,param);
+                    if(isDestroyed() || isFinishing()){ if(installed==null) app.file.delete();return; }
+                    if(installed==null) temporary=app.file;
+                    current=app; report+=details+"\n";
+                    if(uri==null) start(app,param);
                     else new AlertDialog.Builder(this).setTitle("Проверка совместимости")
-                        .setMessage(report+"\n\nЗапускайте только доверенный код.")
+                        .setMessage(details+"\n\nЗапускайте и сохраняйте только доверенный код.")
                         .setNegativeButton("Отмена",(d,i)->result("Запуск отменён."))
+                        .setNeutralButton("Сохранить",(d,i)->save(app))
                         .setOnCancelListener(d->result("Запуск отменён."))
-                        .setPositiveButton("Запустить",(d,i)->start(program,param)).show();
+                        .setPositiveButton("Запустить",(d,i)->start(app,param)).show();
                 });
-            } catch (Exception ex) { runOnUiThread(()->result("Не удалось открыть файл\n"+ex.getMessage())); }
+            } catch(Exception ex) {
+                if(installed==null && source!=null) source.delete();
+                runOnUiThread(()->result("Не удалось открыть файл\n"+ex.getMessage()));
+            }
         }).start();
     }
-    private void start(byte[] program,byte[] param) {
+    private void save(PackageFile app){
+        String id=java.util.UUID.randomUUID().toString()+".pkg";
+        if(!app.file.renameTo(new File(getFilesDir(),id))){ result("Не удалось сохранить копию."); return; }
+        temporary=null;
+        saved.edit().putString(id,app.title+" "+app.version).apply(); refreshLibrary();
+        result("Сохранено в библиотеке · "+app.title);
+    }
+    private void start(PackageFile app,byte[] param) {
         status.setText("ВЫПОЛНЕНИЕ…"); output.setText("Запуск ARM64…");
-        active=new Session(this); active.open(program,param);
+        active=new Session(this);
+        byte[] payload=app.payload();
+        app.program=null; app.library=null;
+        active.open(payload,param);
     }
     void result(String text) {
         if(isDestroyed()) return;
         busy(false);
-        if(active!=null && text.startsWith("MPUI1\n") && render(text)) return;
-        closeSession();
-        output.setText(text);
+        if(active!=null && text.startsWith("MPUI1\n")){
+            if(render(text)) return;
+            text="Неподдерживаемая сцена или отсутствует ресурс изображения.";
+        }
+        report+="\nРезультат\n"+text;
+        closeSession(); output.setText(text);
         output.post(()->root.smoothScrollTo(0,Math.max(0,status.getTop()-dp(12))));
     }
+    private void showWindow(){
+        fullscreen=new Dialog(this,android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
+        stage=new LinearLayout(this); stage.setOrientation(LinearLayout.VERTICAL); stage.setGravity(Gravity.CENTER);
+        stage.setPadding(dp(24),dp(64),dp(24),dp(48)); stage.setBackgroundColor(ink);
+        scroll.addView(stage); fullscreen.setContentView(scroll);
+        fullscreen.setOnCancelListener(d->result("Окно закрыто."));
+        fullscreen.show();
+        Window win=fullscreen.getWindow();
+        win.setLayout(-1,-1);
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=win.getInsetsController();
+            if(c!=null){
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        } else win.getDecorView().setSystemUiVisibility(5894);
+        report+="Окно открыто.\n";
+    }
+    private Bitmap resource(String name){
+        if(images.containsKey(name)) return images.get(name);
+        if(current==null || images.size()>=4) return null;
+        try{
+            byte[] data=current.resource(name);
+            if(data==null) return null;
+            BitmapFactory.Options opts=new BitmapFactory.Options(); opts.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(data,0,data.length,opts);
+            if(opts.outWidth<1 || opts.outHeight<1 || opts.outWidth>4096 || opts.outHeight>4096 ||
+                !("image/png".equals(opts.outMimeType) || "image/jpeg".equals(opts.outMimeType))) return null;
+            opts.inJustDecodeBounds=false; opts.inSampleSize=1;
+            while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>512) opts.inSampleSize*=2;
+            Bitmap img=BitmapFactory.decodeByteArray(data,0,data.length,opts);
+            images.put(name,img);return img;
+        }catch(IOException e){return null;}
+    }
     private boolean render(String snapshot) {
-        boolean first=stage.getVisibility()!=View.VISIBLE;
+
         String[] rows=Scene.parse(snapshot);
         if(rows==null) return false;
+        if(stage==null) showWindow();
         stage.removeAllViews();
         for(int i=1;i<rows.length;i++){
             String row=rows[i];
@@ -141,7 +271,10 @@ public final class Main extends Activity {
                     case "heart.fill": image.setImageResource(R.drawable.heart); break;
                     case "star.fill": image.setImageResource(R.drawable.star); break;
                     case "bolt.fill": image.setImageResource(R.drawable.bolt); break;
-                    default: return false;
+                    default:
+                        Bitmap bmp=resource(value);
+                        if(bmp==null) return false;
+                        image.setAdjustViewBounds(true); image.setMaxHeight(dp(200)); image.setImageBitmap(bmp);
                 }
                 image.setContentDescription(value); item=image;
             } else if(row.charAt(0)=='B') {
@@ -158,8 +291,8 @@ public final class Main extends Activity {
         exit.setAllCaps(false); exit.setOnClickListener(v->{ result("Окно закрыто."); root.post(()->root.smoothScrollTo(0,0)); });
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(20);
         stage.addView(exit,lp);
-        output.setVisibility(View.GONE); status.setVisibility(View.GONE); stage.setVisibility(View.VISIBLE);
-        if(first) stage.post(()->root.smoothScrollTo(0,Math.max(0,stage.getTop()-dp(14))));
+
+
         return true;
     }
     @Override public void onDestroy() { closeSession(); super.onDestroy(); }

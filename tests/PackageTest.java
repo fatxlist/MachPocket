@@ -22,6 +22,31 @@ public class PackageTest {
         }
         if(Scene.parse("MPUI1\nI00 heart.fill\nL01 Pulse   /   000\nB02 Ещё один\nB03 Сбросить\n")==null ||
            Scene.parse("MPUI1\nB09 test\n")!=null || Scene.parse("console")!=null) throw new AssertionError();
+        PackageFile linked=PackageFile.open(new File("build/assets/Linked.ipa"));
+        if(!"Linked".equals(linked.title) || !"1.0".equals(linked.version) ||
+           !"dev.machpocket.linked".equals(linked.bundle) ||
+           !Compatibility.inspect(linked.program,linked.importName).contains("Scale.dylib") ||
+           !Arrays.equals(linked.program,Files.readAllBytes(Paths.get("build/Linked")))) throw new AssertionError();
+        Files.write(Paths.get("build/payload.bin"),linked.payload());
+        for(int variant:new int[]{0,1}){
+            java.nio.ByteBuffer fat=java.nio.ByteBuffer.allocate(4096+raw.length);
+            fat.putInt(0xcafebabe+variant).putInt(2).putInt(0x1000007);
+            fat.position(variant==0?28:40);
+            fat.putInt(0x100000c).putInt(0);
+            if(variant==0) fat.putInt(4096).putInt(raw.length);
+            else fat.putLong(4096).putLong(raw.length);
+            fat.position(4096); fat.put(raw);
+            if(!Arrays.equals(PackageFile.slice(fat.array()),raw)) throw new AssertionError();
+            try {PackageFile.slice(Arrays.copyOf(fat.array(),4096));throw new AssertionError();}
+            catch(IOException expected) {}
+        }
+        PackageFile orbit=PackageFile.open(new File("build/assets/Orbit.ipa"));
+        if(!"Orbit".equals(orbit.title) || orbit.resource("Info.plist")==null ||
+           orbit.resource("../x")!=null) throw new AssertionError();
+        for(String invalid:new String[]{"bplist00","<!DOCTYPE plist [<!ENTITY x 'test'>]><plist/>"}){
+            try {Plist.parse(invalid.getBytes()); throw new AssertionError();}
+            catch(IOException expected) {}
+        }
         System.out.println("Package tests passed");
     }
 }

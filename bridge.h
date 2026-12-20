@@ -3,9 +3,9 @@
 // The isolated worker owns one session. Objects are reclaimed on worker exit.
 typedef struct Object Object;
 typedef void (*Action)(Object *,const char *,Object *);
-enum Kind { ROOT, STRING, ARRAY, DICT, WINDOW, LABEL, IMAGE, IMAGE_VIEW, BUTTON, CUSTOM };
+enum Kind { ROOT, STRING, ARRAY, DICT, WINDOW, LABEL, IMAGE, IMAGE_VIEW, BUTTON, CONTROLLER, VIEW, APP, CUSTOM };
 static const char *const classes[]={"NSObject","NSString","NSArray","NSDictionary","UIWindow",
-    "UILabel","UIImage","UIImageView","UIButton"};
+    "UILabel","UIImage","UIImageView","UIButton","UIViewController","UIView","UIApplication"};
 struct Object {
     enum Kind kind;
     int is_class;
@@ -18,9 +18,35 @@ struct Object {
 };
 static Object types[CUSTOM], pool[4096], *window;
 static unsigned allocated;
-static int unsupported;
+static int bridge_error;
+static char method_error[384];
+static void reject_method(enum Kind k,const char *sel){
+    if(!bridge_error)
+        snprintf(method_error,sizeof method_error,"Не поддерживается метод [%s %.160s]",
+                 (unsigned)k<CUSTOM?classes[k]:"custom",sel);
+    bridge_error=1;
+}
+static const char *bridge_reason(void){
+    return method_error[0]?method_error:"Не поддерживается вызов Objective-C или исчерпан лимит объектов.";
+}
+static Object *registered[16], *root_controller;
+static unsigned class_count;
+static uintptr_t constant_class;
+static const char *text_of(const Object *o){
+    if(!o) return "";
+    if(wide((const byte*)o)==(uintptr_t)&constant_class){
+        // Inline CFString record with an eight-bit literal.
+        if(word((const byte*)o+8)!=0x7c8) {bridge_error=1;return "";}
+        return (const char*)(uintptr_t)wide((const byte*)o+16);
+    }
+    return o->text;
+}
+static void log_string(Object *format){ line(text_of(format)); }
+static void *pool_push(void){return NULL;}
+static void pool_pop(void *token){(void)token;}
+
 static Object *make(enum Kind k){
-    if(allocated>=4096){unsupported=1;return NULL;}
+    if(allocated>=4096){bridge_error=1;return NULL;}
     Object *o=&pool[allocated++];
     o->kind=k;
     return o;
@@ -28,12 +54,46 @@ static Object *make(enum Kind k){
 static Object *allocate_class(Object *parent,const char *name,uintptr_t extra){
     if(parent!=types+ROOT || !name || extra) return NULL;
     Object *o=make(CUSTOM);
-    if(o) o->is_class=1;
+    if(o) {
+        o->is_class=1;
+        snprintf(o->text,sizeof o->text,"%s",name);
+    }
     return o;
 }
-static void register_class(Object *cls){ (void)cls; }
+static void register_class(Object *cls){
+    if(!cls || class_count==16){bridge_error=1;return;}
+    registered[class_count++]=cls;
+}
+static Object *lookup(const char *name){
+    for(unsigned i=0;i<class_count;i++) if(!strcmp(registered[i]->text,name)) return registered[i];
+    for(int k=0;k<CUSTOM;k++) if(!strcmp(classes[k],name)) {
+        types[k].kind=k; types[k].is_class=1;
+        return &types[k];
+    }
+    return NULL;
+}
+static Object *application(void){
+    static Object app={.kind=APP};
+    return &app;
+}
+static int application_main(int argc,char **argv,Object *principal,Object *delegate){
+    (void)argc; (void)argv; (void)principal;
+    Object *cls=lookup(text_of(delegate)), *instance=make(CUSTOM);
+    if(!cls || cls->kind!=CUSTOM || !instance){bridge_error=1;return 1;}
+    instance->isa=cls;
+    for(unsigned i=0;i<cls->count;i++){
+        const char *name=cls->methods[i].name;
+        if(!strcmp(name,"application:didFinishLaunchingWithOptions:")){
+            typedef signed char (*Launch)(Object*,const char*,Object*,Object*);
+            Launch launch;
+            memcpy(&launch,&cls->methods[i].imp,sizeof launch);
+            return launch(instance,name,application(),NULL)?0:1;
+        }
+    }
+    bridge_error=1;return 1;
+}
 static int add_method(Object *cls,const char *sel,Action imp,const char *encoding){
-    if(!cls || !cls->is_class || cls->kind!=CUSTOM || cls->count>=8 || strcmp(encoding,"v@:@")) return 0;
+    if(!cls || !cls->is_class || cls->kind!=CUSTOM || cls->count>=8 || (strcmp(encoding,"v@:@") && strcmp(encoding,"c@:@@"))) return 0;
     cls->methods[cls->count].name=sel;
     cls->methods[cls->count++].imp=imp;
     return 1;
@@ -41,50 +101,67 @@ static int add_method(Object *cls,const char *sel,Action imp,const char *encodin
 static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,uintptr_t c){
     if(!self) return 0;
     Object *arg=(Object*)a;
-    enum Kind k=self->kind;
+    int literal=wide((const byte*)self)==(uintptr_t)&constant_class;
+    enum Kind k=literal?STRING:self->kind;
 #define IS(name) (!strcmp(sel,name))
     if(IS("class")) return (uintptr_t)(self->is_class?self:self->isa);
-    if(self->is_class){
+    if(!literal && self->is_class){
+        if(k==APP && IS("sharedApplication")) return (uintptr_t)application();
         Object *o=make(k);
         if(!o) return 0;
         o->isa=self;
         if(IS("new") || IS("alloc")) return (uintptr_t)o;
         if(k==STRING && IS("stringWithUTF8String:") && a){
-            if(strlen((char*)a)>=sizeof o->text){unsupported=1;return 0;}
+            if(strlen((char*)a)>=sizeof o->text){bridge_error=1;return 0;}
             memcpy(o->text,(char*)a,strlen((char*)a)+1);
-        } else if(k==IMAGE && IS("systemImageNamed:")) o->value=arg;
+        } else if(k==IMAGE && (IS("systemImageNamed:") || IS("imageNamed:"))) o->value=arg;
         else if(k==ARRAY && IS("arrayWithObjects:count:") && b<=16){
             if(b) memcpy(o->items,(void*)a,b*sizeof(Object*));
             o->count=b;
         } else if(k==DICT && IS("dictionaryWithObject:forKey:")){
             o->value=arg; o->key=(Object*)b; o->count=1;
-        } else { unsupported=1; return 0; }
+        } else { reject_method(k,sel); return 0; }
         return (uintptr_t)o;
     }
     if(IS("init") || IS("retain") || IS("autorelease")) return (uintptr_t)self;
     if(IS("release")) return 0;
-    if(k==STRING && IS("UTF8String")) return (uintptr_t)self->text;
+    if(k==STRING && IS("UTF8String")) return (uintptr_t)text_of(self);
     if(k==STRING && IS("length")){
         unsigned n=0;
-        for(const byte *p=(byte*)self->text;*p;p++)
+        for(const byte *p=(const byte*)text_of(self);*p;p++)
             if((*p&192)!=128) n+=1+(*p>=240);
         return n;
     }
     if((k==DICT || k==ARRAY) && IS("count")) return self->count;
     if(k==ARRAY && IS("objectAtIndex:")) return a<self->count?(uintptr_t)self->items[a]:0;
     if(k==DICT && IS("objectForKey:")) return arg && self->key &&
-        !strcmp(arg->text,self->key->text)?(uintptr_t)self->value:0;
-    if(k==WINDOW && IS("addSubview:") && self->count<16) self->items[self->count++]=arg;
+        !strcmp(text_of(arg),text_of(self->key))?(uintptr_t)self->value:0;
+    if(k==STRING && IS("isEqualToString:")) return arg && !strcmp(text_of(self),text_of(arg));
+    if(k==ARRAY && IS("firstObject")) return (uintptr_t)self->items[0];
+    if(k==CONTROLLER && IS("view")){
+        if(!self->value) self->value=make(VIEW);
+        return (uintptr_t)self->value;
+    }
+    if(k==CONTROLLER && IS("setView:")) self->value=arg;
+    else if(k==WINDOW && IS("setRootViewController:")) root_controller=arg;
+    else if(k==WINDOW && IS("rootViewController")) return (uintptr_t)root_controller;
+    else if((k==WINDOW || k==VIEW) && IS("addSubview:") && self->count<16) self->items[self->count++]=arg;
     else if(k==WINDOW && IS("makeKeyAndVisible")) window=self;
     else if((k==LABEL && IS("setText:")) || (k==IMAGE_VIEW && IS("setImage:")) ||
             (k==BUTTON && IS("setTitle:forState:") && b==0)) self->value=arg;
     else if(k==BUTTON && IS("addTarget:action:forControlEvents:") && c==64){
         self->target=arg; self->selector=(const char*)b;
-    } else unsupported=1;
+    } else reject_method(k,sel);
     return 0;
 #undef IS
 }
 static uintptr_t resolve(const char *sym){
+    if(!strcmp(sym,"___CFConstantStringClassReference")) return (uintptr_t)&constant_class;
+    if(!strcmp(sym,"_NSLog")) return (uintptr_t)log_string;
+    if(!strcmp(sym,"_UIApplicationMain")) return (uintptr_t)application_main;
+    if(!strcmp(sym,"_objc_getClass")) return (uintptr_t)lookup;
+    if(!strcmp(sym,"_objc_autoreleasePoolPush")) return (uintptr_t)pool_push;
+    if(!strcmp(sym,"_objc_autoreleasePoolPop")) return (uintptr_t)pool_pop;
     if(!strcmp(sym,"_puts")) return (uintptr_t)line;
     if(!strcmp(sym,"_strlen")) return (uintptr_t)strlen;
     if(!strcmp(sym,"_strcmp")) return (uintptr_t)strcmp;
@@ -104,24 +181,25 @@ static uintptr_t resolve(const char *sym){
     return 0;
 }
 // UI snapshots contain plain text, numeric indices and fixed image names only.
+static Object *content(void){ return root_controller?root_controller->value:window; }
 static const char *snapshot(void){
-    if(unsupported || !window) return "Не поддерживается вызов Objective-C или исчерпан лимит объектов.";
+    if(bridge_error || !window || !content()) return bridge_reason();
     used=0; line("MPUI1");
-    for(unsigned i=0;i<window->count;i++){
-        Object *o=window->items[i];
+    for(unsigned i=0;i<content()->count;i++){
+        Object *o=content()->items[i];
         if(!o) return "Пустой элемент окна.";
         Object *v=o->value;
         if(o->kind==IMAGE_VIEW && v) v=v->value;
         char buf[288];
-        snprintf(buf,sizeof buf,"%c%02u %s",o->kind==BUTTON?'B':o->kind==IMAGE_VIEW?'I':'L',i,v?v->text:"");
+        snprintf(buf,sizeof buf,"%c%02u %s",o->kind==BUTTON?'B':o->kind==IMAGE_VIEW?'I':'L',i,text_of(v));
         for(char *p=buf;*p;p++) if(*p=='\n' || *p=='\r') *p=' ';
         line(buf);
     }
     return output;
 }
 static const char *tap(unsigned index){
-    if(!window || index>=window->count) return "Нет такой кнопки.";
-    Object *button=window->items[index];
+    if(!window || !content() || index>=content()->count) return "Нет такой кнопки.";
+    Object *button=content()->items[index];
     if(button && button->kind==BUTTON && button->target && button->selector){
         Object *cls=button->target->isa;
         if(cls && cls->kind==CUSTOM){

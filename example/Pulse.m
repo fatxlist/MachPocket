@@ -25,7 +25,11 @@ extern signed char class_addMethod(Class,SEL,IMP,const char *);
 @interface UIView : NSObject
 - (void)addSubview:(UIView *)view;
 @end
+@interface UIViewController : NSObject
+- (UIView*)view;
+@end
 @interface UIWindow : UIView
+- (void)setRootViewController:(UIViewController*)controller;
 - (void)makeKeyAndVisible;
 @end
 @interface UILabel : UIView
@@ -62,13 +66,15 @@ static void reset(id self,SEL cmd,id sender) {
     taps=0;
     refresh();
 }
-int main(void) {
+static signed char launch(id self,SEL cmd,id app,id options) {
+    UIViewController *controller=[UIViewController new];
     Class counter=objc_allocateClassPair([NSObject class],"Counter",0);
     class_addMethod(counter,@selector(advance:),advance,"v@:@");
     class_addMethod(counter,@selector(reset:),reset,"v@:@");
     objc_registerClassPair(counter);
     id owner=[counter new];
     UIWindow *window=[UIWindow new];
+    [window setRootViewController:controller];
     icon=[UIImageView new];
     label=[UILabel new];
     id symbols[] = {[UIImage systemImageNamed:str("heart.fill")],
@@ -77,17 +83,24 @@ int main(void) {
     icons=[NSArray arrayWithObjects:symbols count:3];
     NSDictionary *names=[NSDictionary dictionaryWithObject:str("Ещё один") forKey:str("next")];
     NSString *title=[names objectForKey:str("next")];
-    if ([title length]!=8 || [icons count]!=3) return 1;
+    if ([title length]!=8 || [icons count]!=3) return 0;
     UIButton *plus=[UIButton new], *zero=[UIButton new];
     [plus setTitle:title forState:0];
     [plus addTarget:owner action:@selector(advance:) forControlEvents:64];
     [zero setTitle:str("Сбросить") forState:0];
     [zero addTarget:owner action:@selector(reset:) forControlEvents:64];
     refresh();
-    [window addSubview:icon];
-    [window addSubview:label];
-    [window addSubview:plus];
-    [window addSubview:zero];
+    [[controller view] addSubview:icon];
+    [[controller view] addSubview:label];
+    [[controller view] addSubview:plus];
+    [[controller view] addSubview:zero];
     [window makeKeyAndVisible];
-    return 0;
+    return 1;
+}
+extern int UIApplicationMain(int,char **,NSString *,NSString *);
+int main(int argc,char **argv){
+    Class cls=objc_allocateClassPair([NSObject class],"AppDelegate",0);
+    class_addMethod(cls,@selector(application:didFinishLaunchingWithOptions:),(IMP)launch,"c@:@@");
+    objc_registerClassPair(cls);
+    return UIApplicationMain(argc,argv,(id)0,@"AppDelegate");
 }
