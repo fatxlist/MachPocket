@@ -207,16 +207,15 @@ int main(int argc,char **argv){
 }
 #else
 #include <jni.h>
-JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass cls,jbyteArray data,jbyteArray arg){
+JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass cls,jobject data,jbyteArray arg){
     (void)cls;
-    jbyte *b=(*e)->GetByteArrayElements(e,data,NULL);
-    if(!b) return NULL;
+    const byte *b=data?(*e)->GetDirectBufferAddress(e,data):NULL;
+    jlong bytes=data?(*e)->GetDirectBufferCapacity(e,data):0;
+    if(data && (!b || bytes<0)) return NULL;
     char a[257]={0};
     int size=(*e)->GetArrayLength(e,arg);
     (*e)->GetByteArrayRegion(e,arg,0,size>256?256:size,(jbyte*)a);
-    int bytes=(*e)->GetArrayLength(e,data);
-    const char *s=bytes>1?run((const byte*)b,bytes,a):tap((unsigned char)a[0]);
-    (*e)->ReleaseByteArrayElements(e,data,b,JNI_ABORT);
+    const char *s=data?run(b,(size_t)bytes,a):tap((unsigned char)a[0]);
     jsize n=strlen(s);
     jbyteArray out=(*e)->NewByteArray(e,n);
     if(out) (*e)->SetByteArrayRegion(e,out,0,n,(const jbyte*)s);

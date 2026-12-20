@@ -4,47 +4,102 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.*;
 import java.nio.*;
+import java.nio.channels.WritableByteChannel;
 
 final class PackageFile {
-    static final int MIB=1024*1024, MAX=64*MIB, MAX_LIBRARIES=64, MAX_PAYLOAD=MAX+16*MIB+12+4*MAX_LIBRARIES;
+    static final int MIB=1024*1024, MAX=64*MIB, MAX_LIBRARIES=64, LIB_BUDGET=1024*MIB, MAX_PAYLOAD=MAX+LIB_BUDGET+12+4*MAX_LIBRARIES;
     byte[] program;
     int candidates;
-    final Map<String,byte[]> libraries=new LinkedHashMap<>();
+    // Keep only ranges and validated headers until the user chooses Run.
+    static final class Slice {
+        final String entry;
+        final long offset;
+        final int length;
+        Slice(String entry,long offset,int length){
+            this.entry=entry;this.offset=offset;this.length=length;
+        }
+    }
+    final Map<String,Slice> libraries=new LinkedHashMap<>();
     private int headerSize(){
         return libraries.isEmpty()?0:libraries.size()==1?12:12+4*libraries.size();
     }
     int payloadSize(){
         int size=headerSize()+program.length;
-        for(byte[] lib:libraries.values()) size+=lib.length;
+        for(Slice lib:libraries.values()) size+=lib.length;
         return size;
     }
-    void writePayload(ByteBuffer buf){
+    void writePayload(ByteBuffer buf) throws IOException {
+        writePayload(new WritableByteChannel(){
+            public boolean isOpen(){return true;}
+            public void close(){}
+            public int write(ByteBuffer part){int n=part.remaining();buf.put(part);return n;}
+        });
+    }
+    private static void send(WritableByteChannel out,ByteBuffer part) throws IOException {
+        while(part.hasRemaining()) if(out.write(part)<=0) throw new IOException("Ошибка записи пакета.");
+    }
+    void writePayload(WritableByteChannel out) throws IOException {
+        ByteBuffer buf=ByteBuffer.allocate(headerSize());
         buf.order(ByteOrder.LITTLE_ENDIAN);
         int n=libraries.size();
         if(n>0){
             buf.putInt(n==1?0x3344504d:0x3444504d).putInt(program.length);
             if(n>1) buf.putInt(n);
-            for(byte[] lib:libraries.values()) buf.putInt(lib.length);
+            for(Slice lib:libraries.values()) buf.putInt(lib.length);
         }
-        buf.put(program);
-        for(byte[] lib:libraries.values()) buf.put(lib);
+        buf.flip();
+        send(out,buf);
+        send(out,ByteBuffer.wrap(program));
+        if(n==0) return;
+        byte[] chunk=new byte[128*1024];
+        try(ZipFile zip=new ZipFile(file)){
+            for(Slice lib:libraries.values()){
+                ZipEntry entry=zip.getEntry(lib.entry);
+                if(entry==null) throw new IOException("Исчезла запись "+lib.entry);
+                try(DataInputStream in=new DataInputStream(zip.getInputStream(entry))){
+                    skip(in,lib.offset);
+                    for(int left=lib.length;left>0;){
+                        if(Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                        int part=Math.min(chunk.length,left);
+                        in.readFully(chunk,0,part);
+                        send(out,ByteBuffer.wrap(chunk,0,part));
+                        left-=part;
+                    }
+                }
+            }
+        }
     }
-    byte[] payload(){
+    byte[] payload() throws IOException {
         ByteBuffer b=ByteBuffer.allocate(payloadSize());
         writePayload(b);
         return b.array();
+    }
+    private static void skip(DataInputStream in,long left) throws IOException {
+        while(left>0){
+            if(Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            long moved=in.skip(Math.min(left,MIB));
+            if(moved<=0){in.readByte();moved=1;}
+            left-=moved;
+        }
     }
     // A universal binary may contain large, irrelevant slices. Read the
     // architecture table first, then allocate only the chosen ARM64 slice.
     private static byte[] image(InputStream source,long length,int max) throws IOException {
         return image(source,length,max,null);
     }
-    private static byte[] image(InputStream source,long length,int max,Set<String> available) throws IOException {
+    private static final class LibraryHeader {
+        final String entry;
+        final Set<String> available, imports=new LinkedHashSet<>();
+        Slice slice;
+        LibraryHeader(String entry,Set<String> available){this.entry=entry;this.available=available;}
+    }
+    private static byte[] image(InputStream source,long length,int max,LibraryHeader target) throws IOException {
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(source,65536))){
             if(length<32) throw new IOException("Слишком короткий Mach-O: "+length+" Б");
             byte[] head=new byte[32];
             in.readFully(head);
             ByteBuffer b=ByteBuffer.wrap(head);
+            long offset=0;
             boolean fat=universal(b);
             if(fat){
                 int n=b.getInt(4),step=b.getInt(0)==0xcafebabe?20:32;
@@ -54,34 +109,25 @@ final class PackageFile {
                 long[] range=arm(ByteBuffer.wrap(table).order(b.order()),length);
                 long skip=range[0]-Math.max(32,table.length);
                 if(skip<0 || skip>512L*MIB) throw new IOException("Недоступное смещение ARM64: "+range[0]+" Б");
-                while(skip>0){
-                    long moved=in.skip(skip);
-                    if(moved<=0){in.readByte();moved=1;}
-                    skip-=moved;
-                }
+                skip(in,skip);
+                offset=range[0];
                 length=range[1];
                 in.readFully(head);
             }
-            if(length>max){
-                String reason="Размер ARM64: "+length+" Б. Лимит запуска: "+max/MIB+" МиБ.";
+            if(target!=null || length>max){
+                String reason="Размер ARM64: "+length+" Б.";
                 long commands=Integer.toUnsignedLong(ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt(20));
-                if((max==MAX || available!=null) && commands<=MIB && commands<=length-32){
-                    byte[] header=Arrays.copyOf(head,32+(int)commands);
-                    in.readFully(header,32,(int)commands);
-                    try {
-                        if(available==null) Compatibility.inspect(header);
-                        else {
-                            Set<String> nested=new LinkedHashSet<>();
-                            Compatibility.inspect(header,available,nested,true);
-                            reason+="\nВстроенные зависимости: "+nested.size();
-                            if(!nested.isEmpty()) reason+="\n"+String.join(", ",new ArrayList<>(nested).subList(0,Math.min(nested.size(),16)));
-                        }
-                        reason+="\nЗаголовок ARM64 прочитан.";
-                    } catch(IOException e){reason+="\n"+e.getMessage();}
-                } else if(available!=null) {
-                    reason+="\nРазмер таблицы команд вне допустимых границ.";
-                }
-                throw new IOException(reason);
+                if(commands>MIB || commands>length-32)
+                    throw new IOException(reason+" Размер таблицы команд вне допустимых границ.");
+                byte[] header=Arrays.copyOf(head,32+(int)commands);
+                in.readFully(header,32,(int)commands);
+                try {
+                    if(target==null) Compatibility.inspect(header);
+                    else Compatibility.inspect(header,target.available,target.imports,true);
+                } catch(IOException e){throw new IOException(reason+"\n"+e.getMessage(),e);}
+                if(length>max) throw new IOException(reason+" Заголовок ARM64 прочитан. Осталось доступно "+max/MIB+" МиБ.");
+                target.slice=new Slice(target.entry,offset,(int)length);
+                return header;
             }
             byte[] data=Arrays.copyOf(head,(int)length);
             in.readFully(data,32,data.length-32);
@@ -224,26 +270,26 @@ final class PackageFile {
                     throw new IOException("Прямых встроенных зависимостей "+required.size()+", предел "+MAX_LIBRARIES+".");
                 for(String path:required)
                     if(duplicates.contains(path)) throw new IOException("Повтор записи в IPA: "+path);
-                int remaining=16*MIB;
+                int remaining=LIB_BUDGET;
                 ArrayDeque<String> queue=new ArrayDeque<>(required);
                 while(!queue.isEmpty()){
                     String path=queue.removeFirst();
                     ZipEntry lib=available.get(path);
                     try {
-                        byte[] bytes=image(z.getInputStream(lib),lib.getSize(),Math.min(remaining,8*MIB),available.keySet());
-                        Set<String> imports=new LinkedHashSet<>();
-                        Compatibility.inspect(bytes,available.keySet(),imports,true);
-                        for(String dep:imports){
+                        LibraryHeader target=new LibraryHeader(lib.getName(),available.keySet());
+                        image(z.getInputStream(lib),lib.getSize(),remaining,target);
+                        Slice slice=target.slice;
+                        for(String dep:target.imports){
                             if(!required.add(dep)) continue;
                             if(required.size()>MAX_LIBRARIES) throw new IOException("Больше 64 библиотек с учётом вложенных.");
                             if(duplicates.contains(dep)) throw new IOException("Повтор записи в IPA: "+dep);
                             queue.addLast(dep);
                         }
-                        app.libraries.put(path,bytes);
-                        remaining-=bytes.length;
+                        app.libraries.put(path,slice);
+                        remaining-=slice.length;
                     } catch(IOException e){
                         throw new IOException(path+" · "+lib.getSize()+" Б до выбора среза.\n"+
-                            "До 8 МиБ на файл, всего до 16 МиБ.\n"+e.getMessage()+
+                            "Общий предел для библиотек — 1 ГиБ.\n"+e.getMessage()+
                             "\n\nОсновная программа\n"+mainDetails,e);
                     }
                 }

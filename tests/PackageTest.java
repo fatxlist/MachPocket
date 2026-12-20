@@ -75,6 +75,13 @@ public class PackageTest {
         catch(IOException e){
             if(!e.getMessage().contains("Leaf.dylib") || !e.getMessage().contains("_mid")) throw e;
         }
+        try{PackageFile.open(new File("build/runtime/Missing.ipa"));throw new AssertionError();}
+        catch(IOException e){
+            String msg=e.getMessage();
+            if(!msg.contains("(97)") || !msg.contains("Missing00.dylib") || !msg.contains("Missing96.dylib") || !msg.contains("Missing97.dylib")) throw e;
+        }
+        PackageFile atlas=PackageFile.open(new File("build/runtime/Atlas.ipa"));
+        try(FileOutputStream file=new FileOutputStream("build/atlas.bin")){atlas.writePayload(file.getChannel());}
         System.out.println("Package tests passed");
     }
 }

@@ -16,6 +16,7 @@ static void sized_delete(void *ptr,size_t size){(void)size;free(ptr);}
 static void swift_free(void *ptr,size_t size,size_t mask){(void)size;(void)mask;free(ptr);}
 
 #include "jsstring.h"
+#include "core.h"
 // Darwin uses a pointer-sized dispatch_once predicate with all bits set on completion.
 // Guest callbacks run serially inside one isolated worker.
 static void guest_once(intptr_t *token,void (*fn)(void *),void *context){
@@ -34,7 +35,7 @@ static GuestVersion guest_version(void){return (GuestVersion){15,0,0};}
 static Object *error_hold(Object *o){
     if(o && !owned(o)){
         bridge_error=1;
-        snprintf(method_error,sizeof method_error,"Не поддерживается нативный контейнер Swift Error.");
+        snprintf(method_error,sizeof method_error,"Не поддерживается нативный объект Swift.");
         return NULL;
     }
     return retain(o);
@@ -45,7 +46,7 @@ static void error_drop(Object *o){
 }
 
 static int system_path(const char *path){
-    return !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
+    return !strcmp(path,CF_PATH) || !strcmp(path,CG_PATH) || !strcmp(path,JSC_PATH) || !strcmp(path,"/usr/lib/libSystem.B.dylib") ||
         !strcmp(path,"/usr/lib/libobjc.A.dylib") ||
         !strcmp(path,"/System/Library/Frameworks/Foundation.framework/Foundation") ||
         !strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit") ||
@@ -53,6 +54,8 @@ static int system_path(const char *path){
         !strcmp(path,"/usr/lib/swift/libswiftCore.dylib");
 }
 static uintptr_t runtime_symbol(const char *path,const char *sym){
+    if(!strcmp(path,CF_PATH)) return cf_symbol(sym);
+    if(!strcmp(path,CG_PATH)) return cg_symbol(sym);
     if(!strcmp(path,JSC_PATH)) return js_symbol(sym);
     if(!strcmp(path,"/usr/lib/libc++.1.dylib")){
         if(!strcmp(sym,"__Znwm") || !strcmp(sym,"__Znam")) return (uintptr_t)cpp_new;
@@ -61,6 +64,8 @@ static uintptr_t runtime_symbol(const char *path,const char *sym){
         return 0;
     }
     if(!strcmp(path,"/usr/lib/swift/libswiftCore.dylib")){
+        if(!strcmp(sym,"_swift_retain")) return (uintptr_t)error_hold;
+        if(!strcmp(sym,"_swift_release")) return (uintptr_t)error_drop;
         if(!strcmp(sym,"_swift_once")) return (uintptr_t)guest_once;
         if(!strcmp(sym,"__swift_stdlib_operatingSystemVersion")) return (uintptr_t)guest_version;
         if(!strcmp(sym,"_swift_errorRetain")) return (uintptr_t)error_hold;

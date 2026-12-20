@@ -89,3 +89,7 @@ result=run(wire)
 assert "main → 60" in result,result
 assert "_JSStringUnknownXX" in run(wire.replace(b"_JSStringGetLength",b"_JSStringUnknownXX"))
 print("Swift once, OS profile, nil error and JSString UTF-16/UTF-8 passed")
+with open("build/atlas.bin","rb") as atlas:
+    result=subprocess.check_output(sys.argv[1:],stdin=atlas,timeout=15).decode()
+    assert "Atlas 🌍" in result and "main → 70" in result,result
+print("Atlas 40 MiB __TEXT passed")

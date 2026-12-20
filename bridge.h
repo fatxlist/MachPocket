@@ -222,9 +222,11 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     }
     if((k==DICT || k==ARRAY) && IS("count")) return self->count;
     if(k==ARRAY && IS("objectAtIndex:")) return a<self->count?(uintptr_t)self->items[a]:0;
-    if(k==DICT && IS("objectForKey:")) return arg && self->key &&
+    if(k==DICT && (IS("objectForKey:") || IS("objectForKeyedSubscript:"))) return arg && self->key &&
         !strcmp(text_of(arg),text_of(self->key))?(uintptr_t)self->value:0;
     if(k==STRING && IS("isEqualToString:")) return arg && !strcmp(text_of(self),text_of(arg));
+    if(k==ARRAY && IS("lastObject")) return self->count?(uintptr_t)self->items[self->count-1]:0;
+    if(k==ARRAY && IS("objectAtIndexedSubscript:")) return a<self->count?(uintptr_t)self->items[a]:0;
     if(k==ARRAY && IS("firstObject")) return (uintptr_t)self->items[0];
     if(k==CONTROLLER && IS("view")){
         if(!self->value) self->value=make(VIEW);

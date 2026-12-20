@@ -7,6 +7,13 @@ import java.nio.file.*;
 
 public final class LargeImport {
     public static void main(String[] args) throws Exception {
+        PackageFile atlas=PackageFile.open(new File("build/runtime/Atlas.ipa"));
+        if(atlas.payloadSize()<40*PackageFile.MIB) throw new AssertionError();
+        try(FileOutputStream file=new FileOutputStream("build/atlas.bin")){
+            atlas.writePayload(file.getChannel());
+            if(file.getChannel().size()!=atlas.payloadSize()) throw new AssertionError();
+        }
+        System.out.println("Streamed Atlas payload: "+atlas.payloadSize());
         File dir=Files.createTempDirectory("import-test").toFile();
         final long[] last={-1};
         File ipa=PackageFile.copy(System.in,dir,-1,n->{

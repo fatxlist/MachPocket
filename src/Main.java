@@ -41,7 +41,7 @@ public final class Main extends Activity {
         cancel.setVisibility(View.GONE);
     }
     private PackageFile current;
-    private String report="MachPocket 0.6.0";
+    private String report="MachPocket 0.7.0";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -67,7 +67,7 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.6.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.7.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("Программы ARM64 для iOS на Android. Поддержка системных функций ограничена.",16,muted,6);
         pick=action("Выбрать IPA или Mach-O",mint,ink);
@@ -187,7 +187,7 @@ public final class Main extends Activity {
     }
     private void launch(Uri uri,String sample,File installed) {
         closeSession(); busy(true); output.setText("Чтение файла…");
-        report="MachPocket 0.6.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.7.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);

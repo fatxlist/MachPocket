@@ -110,6 +110,12 @@ static int load_library(Library *lib,const byte *b,size_t n){
         lib->exports[j].name=(const char*)b+str+word(p);
         lib->exports[j].offset=addr;
     }
+    static u64 mapped;
+    if(lib->extent>(128u<<20)-mapped){
+        snprintf(output,sizeof output,"Исполняемые сегменты библиотек превышают 128 МиБ.");
+        return 0;
+    }
+    mapped+=lib->extent;
     byte *code=mmap(NULL,lib->extent,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(code==MAP_FAILED) return 0;
     for(unsigned i=0;i<lib->segments;i++){
@@ -136,12 +142,12 @@ static int unpack(const byte **data,size_t *size){
     unsigned count=multi?word(b+8):1;
     if(!count || count>MAX_LIBRARIES) return 0;
     u64 program=word(b+4),start=multi?12+4*count:12,off=start+program;
-    if(off>*size || *size-off>(16u<<20) || program>(64u<<20)) return 0;
+    if(off>*size || *size-off>(1024u<<20) || program>(64u<<20)) return 0;
     for(unsigned i=0;i<count;i++){
         unsigned len=word(b+(multi?12+4*i:8));
-        if(!fits(off,len,*size) || len>(8u<<20)) return 0;
+        if(!fits(off,len,*size) || len>(1024u<<20)) return 0;
         if(!load_library(&libraries[i],b+off,len)){
-            snprintf(output,sizeof output,"Библиотека №%u из %u не поддерживается (см. список в отчёте).",i+1,count);
+            if(!output[0]) snprintf(output,sizeof output,"Библиотека №%u из %u не поддерживается (см. список в отчёте).",i+1,count);
             return 0;
         }
         for(unsigned j=0;j<i;j++) if(!strcmp(libraries[i].name,libraries[j].name)) return 0;

@@ -4,9 +4,11 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.*;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.io.IOException;
 
 public final class Worker extends Service {
-    private static native byte[] execute(byte[] program, byte[] argument);
+    private static native byte[] execute(ByteBuffer program, byte[] argument);
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
     private void terminate() { android.os.Process.killProcess(android.os.Process.myPid()); }
@@ -19,25 +21,35 @@ public final class Worker extends Service {
                 if (code!=RUN && code!=TAP) return super.onTransact(code,in,out,flags);
                 if (out==null || started!=(code==TAP)) return false;
                 handler.postDelayed(watchdog,4000);
+                ByteBuffer program=null;
+                boolean shared=false;
                 try {
-                    byte[] program;
                     if(code==RUN) {
-                        try(SharedMemory shm=SharedMemory.CREATOR.createFromParcel(in)) {
-                            if(shm.getSize()<32 || shm.getSize()>PackageFile.MAX_PAYLOAD) return false;
-                            program=new byte[shm.getSize()];
-                            ByteBuffer buf=shm.mapReadOnly();
-                            try { buf.get(program); } finally { SharedMemory.unmap(buf); }
-                        } catch(android.system.ErrnoException e){ return false; }
+                        if(in.readInt()==1){
+                            try(ParcelFileDescriptor.AutoCloseInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(
+                                    ParcelFileDescriptor.CREATOR.createFromParcel(in))){
+                                FileChannel channel=input.getChannel();
+                                long size=channel.size();
+                                if(size<32 || size>PackageFile.MAX_PAYLOAD) return false;
+                                program=channel.map(FileChannel.MapMode.READ_ONLY,0,size);
+                            } catch(IOException e){return false;}
+                        } else {
+                            try(SharedMemory shm=SharedMemory.CREATOR.createFromParcel(in)) {
+                                if(shm.getSize()<32 || shm.getSize()>PackageFile.MAX_PAYLOAD) return false;
+                                program=shm.mapReadOnly();
+                                shared=true;
+                            } catch(android.system.ErrnoException e){return false;}
+                        }
                         System.loadLibrary("pocket");
                         started=true;
-                    } else program=new byte[1];
+                    }
                     byte[] arg=in.createByteArray();
                     if(arg==null || arg.length>256 || (code==TAP && arg.length!=1)) return false;
                     byte[] result=execute(program,arg);
                     out.writeNoException();
                     out.writeByteArray(result);
                     return true;
-                } finally { handler.removeCallbacks(watchdog); }
+                } finally { if(shared) SharedMemory.unmap(program); handler.removeCallbacks(watchdog); }
             }
         };
     }

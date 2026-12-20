@@ -12,6 +12,8 @@ final class Compatibility {
         "/usr/lib/libc++.1.dylib","/usr/lib/swift/libswiftCore.dylib",
         "/usr/lib/libSystem.B.dylib","/usr/lib/libobjc.A.dylib",
         "/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore",
+        "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
         "/System/Library/Frameworks/Foundation.framework/Foundation",
         "/System/Library/Frameworks/UIKit.framework/UIKit"));
     static String inspect(byte[] data) throws IOException {
@@ -71,10 +73,10 @@ final class Compatibility {
         if(dylib && !ios) throw new IOException("Библиотека не для iOS.");
         if(!ios || (!dylib && !main)) throw new IOException("Не найдена точка входа LC_MAIN для iOS.");
         String optional=weak.isEmpty()?"":"\nНеобязательные без реализации: "+
-            String.join(", ",weak.subList(0,Math.min(weak.size(),16)));
+            String.join(", ",weak);
         String symbols=imports(b,fix,fixSize,ordinals);
         if(!missing.isEmpty()) throw new IOException("Не поддерживаются обязательные зависимости ("+missing.size()+")\n"+
-                String.join(", ",missing.subList(0,Math.min(missing.size(),16)))+optional+"\nРаспознаны: "+String.join(", ",libs.subList(0,Math.min(libs.size(),24)))+symbols);
+                String.join(", ",missing)+optional+"\nРаспознаны: "+String.join(", ",libs)+symbols);
         return "ARM64  ·  iOS  ·  "+((data.length+1023)/1024)+" КиБ\n"+
             (libs.isEmpty()?"Без динамических библиотек":String.join(", ",libs))+optional+symbols+
             "\n\nЗаголовок совместим. Поддерживаются только отдельные методы. Подпись не проверяется.";

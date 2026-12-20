@@ -114,3 +114,41 @@ with zipfile.ZipFile("Oversized.ipa","w",zipfile.ZIP_DEFLATED) as z:
         stream.write(open("Mid.dylib","rb").read())
         stream.write(bytes(8*1024*1024))
 PY
+
+# A real 40 MiB file-backed __TEXT section, read at both ends by the guest.
+compile -x assembler - -o payload.o <<'ASM'
+.section __TEXT,__payload
+.globl _payload
+.private_extern _payload
+_payload:
+.byte 30
+.space 41943038
+.byte 40
+ASM
+compile -x c - -o large.o <<'C'
+extern const volatile unsigned char payload[];
+int large(void){return payload[0]+payload[40*1024*1024-1];}
+C
+stub cf /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation '_CFStringCreateWithCString, _CFStringGetLength, _CFStringGetCString, _CFRelease'
+stub cg /System/Library/Frameworks/CoreGraphics.framework/CoreGraphics '_CGColorSpaceCreateDeviceRGB, _CGColorSpaceRelease, _CGBitmapContextCreate, _CGBitmapContextGetData, _CGContextSetRGBFillColor, _CGContextFillRect, _CGContextClearRect, _CGContextRelease'
+compile ../../tests/Atlas.c -o atlas.o
+link -dylib -install_name @rpath/Large.dylib -o Large.dylib large.o payload.o
+link -o Atlas atlas.o Large.dylib cf.tbd cg.tbd -lSystem
+python3 - <<'PY'
+import zipfile, struct
+from pathlib import Path
+with zipfile.ZipFile("Atlas.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Atlas","Payload/Atlas.app/Atlas")
+    z.write("Large.dylib","Payload/Atlas.app/Frameworks/Large.dylib")
+# Header-only fixture: 97 mandatory dependencies and one optional dependency.
+head=bytearray(Path("Mid.dylib").read_bytes()[:32])
+commands=bytearray(struct.pack("<6I",0x32,24,2,0,0,0))
+for i in range(98):
+    path=f"/usr/lib/Missing{i:02}.dylib".encode()+b"\0"
+    size=(24+len(path)+7)&~7
+    commands+=struct.pack("<6I",12 if i<97 else 0x80000018,size,24,0,0,0)+path.ljust(size-24,b"\0")
+struct.pack_into("<II",head,16,99,len(commands))
+with zipfile.ZipFile("Missing.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Atlas","Payload/Atlas.app/Atlas")
+    z.writestr("Payload/Atlas.app/Frameworks/Large.dylib",head+commands)
+PY

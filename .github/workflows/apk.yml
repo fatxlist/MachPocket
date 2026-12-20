@@ -36,6 +36,7 @@ jobs:
           path: |
             build/MachPocket.apk
             build/runtime/Wire.ipa
+            build/runtime/Atlas.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa

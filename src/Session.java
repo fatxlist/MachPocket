@@ -4,7 +4,7 @@ package dev.machpocket;
 import android.content.*;
 import android.os.*;
 import android.system.OsConstants;
-import java.io.IOException;
+import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -15,6 +15,7 @@ final class Session implements ServiceConnection {
     private PackageFile image;
     private byte[] argument;
     private IBinder binder;
+    private Thread transfer;
     private boolean bound,pending;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable timeout=()->fail("Истекло время ожидания.");
@@ -32,6 +33,7 @@ final class Session implements ServiceConnection {
     void close() {
         handler.removeCallbacks(timeout);
         if(bound) { bound=false; ui.unbindService(this); }
+        if(transfer!=null) transfer.interrupt();
         image=null; binder=null;
     }
     private void fail(String msg) {
@@ -53,20 +55,35 @@ final class Session implements ServiceConnection {
         IBinder remote=binder;
         pending=true;
         handler.removeCallbacks(timeout);
-        handler.postDelayed(timeout,8000);
-        new Thread(()->{
+        boolean disk=data!=null && data.payloadSize()>32*PackageFile.MIB;
+        handler.postDelayed(timeout,disk?120000:8000);
+        transfer=new Thread(()->{
             Parcel in=Parcel.obtain(),out=Parcel.obtain();
-            try(SharedMemory shm=data==null?null:SharedMemory.create("mach",data.payloadSize())){
-                if(shm!=null){
-                    ByteBuffer buf=shm.mapReadWrite();
-                    try { data.writePayload(buf); } finally {
-                        SharedMemory.unmap(buf);
-                        data.program=null;
-                        data.libraries.clear();
+            File tmp=null;
+            try {
+                if(disk){
+                    File dir=ui.getCacheDir();
+                    if(dir.getUsableSpace()<data.payloadSize()+128L*PackageFile.MIB)
+                        throw new IOException("Недостаточно места для распакованных библиотек.");
+                    tmp=File.createTempFile("launch",".tmp",dir);
+                    try(FileOutputStream file=new FileOutputStream(tmp)){
+                        data.writePayload(file.getChannel());
                     }
-                    if(!shm.setProtect(OsConstants.PROT_READ)) throw new IOException();
-                    shm.writeToParcel(in,0);
+                    try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(tmp,ParcelFileDescriptor.MODE_READ_ONLY)){
+                        in.writeInt(1);
+                        fd.writeToParcel(in,0);
+                    }
+                } else if(data!=null){
+                    try(SharedMemory shm=SharedMemory.create("mach",data.payloadSize())){
+                        ByteBuffer buf=shm.mapReadWrite();
+                        try {data.writePayload(buf);} finally {SharedMemory.unmap(buf);}
+                        if(!shm.setProtect(OsConstants.PROT_READ)) throw new IOException();
+                        in.writeInt(0);
+                        shm.writeToParcel(in,0);
+                    }
                 }
+                if(data!=null){data.program=null;data.libraries.clear();}
+                if(Thread.currentThread().isInterrupted()) return;
                 in.writeByteArray(arg);
                 if(!remote.transact(data==null?Worker.TAP:Worker.RUN,in,out,0)) throw new IOException();
                 out.readException();
@@ -78,8 +95,9 @@ final class Session implements ServiceConnection {
                     ui.result(text);
                 });
             } catch(Exception e) {
-                handler.post(()->fail("Ошибка выполнения или превышен лимит времени."));
-            } finally { in.recycle(); out.recycle(); }
-        }).start();
+                handler.post(()->fail("Ошибка запуска: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())));
+            } finally { if(tmp!=null) tmp.delete(); in.recycle(); out.recycle(); }
+        },"package-transfer");
+        transfer.start();
     }
 }
