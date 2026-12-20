@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="300" viewBox="0 0 1080 300" role="img" aria-label="MachPocket — ARM64 Mach-O on Android">
+ <rect width="1080" height="300" rx="26" fill="#0c131d"/>
+ <g font-family="system-ui,sans-serif">
+  <g transform="translate(48,55) scale(1.25)">
+   <path d="M22 64V32L48 56L74 32V64" fill="none" stroke="#75efca" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+   <path d="M43 26h10v10H43z" fill="#ffba76"/>
+  </g>
+  <text x="177" y="135" fill="#edf5ff" font-weight="700" font-size="76" letter-spacing="-3">MachPocket</text>
+  <text x="74" y="218" fill="#adbed1" font-size="30">ARM64 Mach-O on Android</text>
+  <rect x="714" y="32" width="314" height="236" rx="26" fill="#152130"/>
+  <g transform="translate(840 58) scale(2.6)">
+   <path fill="#ff987f" d="M12 21C9 18 2 14 2 8C2 2 9 1 12 6C15 1 22 2 22 8C22 14 15 18 12 21Z"/>
+  </g>
+  <text text-anchor="middle" x="871" y="161" fill="#edf5ff" font-size="28" font-weight="600">Pulse  /  000</text>
+  <rect x="753" y="187" rx="16" width="236" height="52" fill="#75efca"/>
+  <text text-anchor="middle" x="871" y="222" font-size="24" font-weight="600" fill="#0c131d">+ 1</text>
+ </g>
+</svg>
