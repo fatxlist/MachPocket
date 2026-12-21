@@ -2,6 +2,9 @@
 // Minimal fake JNI byte arrays for the ARM64 APK smoke test.
 #include <jni.h>
 #include <stdio.h>
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
@@ -26,8 +29,38 @@ static jbyteArray create(JNIEnv *env,jsize n){
 }
 static const char *utf(JNIEnv *e,jstring s,jboolean *copy){return (const char*)s;}
 static void release(JNIEnv *e,jstring s,const char *ptr){}
+// Exercise the exact JNI calls made by the packaged ARM64 library, with a
+// bounded memory target standing in for Android's Binder/EGL endpoint.
+static jclass worker_class(JNIEnv *e,jobject o){return (jclass)&image;}
+static jmethodID method(JNIEnv *e,jclass c,const char *name,const char *sig){
+    if(!strcmp(name,"pixels") && !strcmp(sig,"(IIIIII)[B")) return (jmethodID)&image;
+    if(!strcmp(name,"initializingEgl") && !strcmp(sig,"(Z)V")) return (jmethodID)&argument;
+    return NULL;
+}
+static void timer(JNIEnv *e,jobject o,jmethodID m,...){assert(m==(jmethodID)&argument);}
+static void drop(JNIEnv *e,jobject o){}
+static jobject pixels(JNIEnv *e,jobject o,jmethodID m,...){
+    static uint32_t target[64][64];
+    static struct array result;
+    assert(m==(jmethodID)&image);
+    va_list args;
+    va_start(args,m);
+    int op=va_arg(args,int),x=va_arg(args,int),y=va_arg(args,int);
+    int w=va_arg(args,int),h=va_arg(args,int);
+    uint32_t color=va_arg(args,int);
+    va_end(args);
+    assert(op>=0 && op<=2 && x>=0 && y>=0 && w>=0 && h>=0 && w<=64-x && h<=64-y);
+    result.length=op==2?w*h*4:0;
+    for(int row=0;row<h;row++){
+        if(op==1) for(int col=0;col<w;col++) target[y+row][x+col]=color;
+        if(op==2) memcpy(result.data+row*w*4,&target[y+row][x],w*4);
+    }
+    return (jobject)&result;
+}
 int main(int argc,char **argv){
     const struct JNINativeInterface_ table={
+        .GetObjectClass=worker_class,.GetMethodID=method,.DeleteLocalRef=drop,
+        .CallObjectMethod=pixels,.CallVoidMethod=timer,
         .GetStringUTFChars=utf,.ReleaseStringUTFChars=release,
         .GetArrayLength=size,.GetDirectBufferAddress=get,.GetDirectBufferCapacity=capacity,
         .GetByteArrayRegion=readArg,.NewByteArray=create,.SetByteArrayRegion=writeOut
@@ -43,9 +76,9 @@ int main(int argc,char **argv){
        probe(&env,NULL,media,(jstring)"_CMTimeFaux")!=0 ||
        probe(&env,NULL,gl,(jstring)"_glReadPixels")!=2 ||
        probe(&env,NULL,(jstring)"unknown",(jstring)"_missing")!=-1) return 3;
-    void (*configure)(JNIEnv*,jclass,jboolean,jobject)=dlsym(lib,"Java_dev_machpocket_Worker_configure");
+    void (*configure)(JNIEnv*,jclass,jint,jobject)=dlsym(lib,"Java_dev_machpocket_Worker_configure");
     if(!configure) return 5;
-    configure(&env,NULL,JNI_TRUE,NULL);
+    configure(&env,NULL,getenv("TEST_RELAY")?2:1,NULL);
     struct stat st;
     if(!fstat(0,&st) && S_ISREG(st.st_mode) && st.st_size>0){
         image.length=st.st_size;

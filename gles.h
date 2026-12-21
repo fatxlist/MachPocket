@@ -74,7 +74,7 @@ static int gl_load(void){
     return gpu.ready=1;
 }
 static uintptr_t gl_symbol(const char *sym){
-    if(cpu_gl){
+    if(cpu_gl || pixel_call){
         uintptr_t p=soft_symbol(sym);
         if(p) soft_used=1;
         return p;

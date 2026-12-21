@@ -11,8 +11,19 @@ public final class Worker extends Service {
     private native byte[] execute(ByteBuffer program, byte[] argument, boolean fileBacked);
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
+    private IBinder relay;
+    private byte[] pixels(int op,int x,int y,int w,int h,int color){
+        Parcel in=Parcel.obtain(),out=Parcel.obtain();
+        try {
+            in.writeInt(op); in.writeInt(x); in.writeInt(y);
+            in.writeInt(w); in.writeInt(h); in.writeInt(color);
+            if(!relay.transact(IBinder.FIRST_CALL_TRANSACTION,in,out,0)) return null;
+            return out.createByteArray();
+        } catch(Exception e){return null;}
+        finally {in.recycle();out.recycle();}
+    }
     private volatile ByteBuffer stage;
-    private static native void configure(boolean cpu,ByteBuffer stage);
+    private static native void configure(int mode,ByteBuffer stage);
     private void terminate() { android.os.Process.killProcess(android.os.Process.myPid()); }
 
     static final int EGL_MS=15000;
@@ -68,13 +79,14 @@ public final class Worker extends Service {
                                 shared=true;
                             } catch(android.system.ErrnoException e){return false;}
                         }
-                        boolean cpu=in.readInt()!=0;
+                        int mode=in.readInt();
+                        if(mode==2) relay=in.readStrongBinder();
                         try(SharedMemory trace=SharedMemory.CREATOR.createFromParcel(in)){
                             if(trace.getSize()<2) return false;
                             stage=trace.mapReadWrite();
                         } catch(android.system.ErrnoException e){return false;}
                         System.loadLibrary("pocket");
-                        configure(cpu,stage);
+                        configure(mode,stage);
                         started=true;
                     }
                     byte[] arg=in.createByteArray();

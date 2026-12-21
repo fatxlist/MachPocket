@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Small RGBA8 framebuffer for diagnostic programs. Never mix driver and CPU state.
+// op 0 creates a session, 1 clears a rectangle, 2 reads RGBA8 bytes.
+static int (*pixel_call)(int,int,int,int,int,uint32_t,void*);
 static struct {
     unsigned char pixels[64][64][4],color[4];
     int scissor,x,y,w,h;
@@ -32,6 +34,21 @@ static void soft_viewport(int x,int y,int w,int h){
 static void soft_clear(unsigned mask){
     if(mask&~0x4500u){soft_error(0x501);return;}
     if(!(mask&0x4000)) return;
+    if(pixel_call){
+        int x=0,y=0,w=64,h=64;
+        if(raster.scissor){
+            x=raster.x<0?0:raster.x;
+            y=raster.y<0?0:raster.y;
+            int64_t right=(int64_t)raster.x+raster.w,top=(int64_t)raster.y+raster.h;
+            if(x>=64 || y>=64 || right<=x || top<=y) return;
+            w=(right>64?64:(int)right)-x;
+            h=(top>64?64:(int)top)-y;
+        }
+        uint32_t color;
+        memcpy(&color,raster.color,4);
+        if(!pixel_call(1,x,y,w,h,color,NULL)) soft_error(0x502);
+        return;
+    }
     for(int y=0;y<64;y++) for(int x=0;x<64;x++){
         if(raster.scissor && (x<raster.x || y<raster.y ||
            x>=(int64_t)raster.x+raster.w || y>=(int64_t)raster.y+raster.h)) continue;
@@ -43,6 +60,10 @@ static void soft_read(int x,int y,int w,int h,unsigned format,unsigned type,void
     if(x<0 || y<0 || w<0 || h<0 || x>64-w || y>64-h){soft_error(0x501);return;}
     if(!w || !h) return;
     if(!dst){soft_error(0x502);return;}
+    if(pixel_call){
+        if(!pixel_call(2,x,y,w,h,0,dst)) soft_error(0x502);
+        return;
+    }
     for(int row=0;row<h;row++)
         memcpy((unsigned char*)dst+row*w*4,raster.pixels[y+row][x],w*4);
 }

@@ -5,11 +5,11 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.9.2** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.9.3** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/fc3cfa6d919fab8bfbc20576172dd859c2b07041/v0.9.2/MachPocket-0.9.2-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/fc3cfa6d919fab8bfbc20576172dd859c2b07041/v0.9.2/MachPocket-0.9.2.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/d532f97e6941cdb3dd1ab698a8993cff6b05cd2f/v0.9.3/MachPocket-0.9.3-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/d532f97e6941cdb3dd1ab698a8993cff6b05cd2f/v0.9.3/MachPocket-0.9.3.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
 
 ## Prism checks
 
@@ -20,10 +20,14 @@ Open each IPA in MachPocket and choose Run. Both probes use [the same C source](
 | [Prism.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/Prism.ipa) | `main → 90` | Numeric CMTime, contiguous CMBlockBuffer, Date reference time and synchronous Swift task allocation |
 | [PrismGL.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/PrismGL.ipa) | `main → 91` | Scissor and clear operations on a 64 × 64 EGL surface, followed by a red and blue pixel check |
 
-To diagnose a PrismGL failure on 0.9.2, run the same IPA twice and save each report before starting the next run.
+**Pixel 10 retest** — Enable **Android EGL relay** before opening PrismGL.ipa. Expect `Graphics: Android EGL relay`, `main → 91` and an Android renderer name. Save the report even if initialization fails.
+
+The optional [relay](src/PixelRelay.java) keeps guest code in the isolated worker. A dedicated thread in the Android app owns a 64 × 64 EGL surface. Binder accepts only initialization, bounded rectangle clears and RGBA8 reads. The relay supports the same limited calls as the CPU test. It cannot run arbitrary GL workloads. It is off by default and cannot be selected together with CPU graphics.
+
+For comparison, turn the relay off and run these tests separately.
 
 1. Enable **CPU graphics test** before picking the IPA. Expect `Graphics: CPU RGBA8` and `main → 91`. The [software framebuffer](softgl.h) supports only clear, scissor, viewport validation, error queries and in-bounds RGBA8 reads. Other GL imports can fail to link.
-2. Disable the checkbox for the default EGL path. Expect `Graphics: EGL ES 3` and `main → 91`. Only this run exercises the driver. If the worker disconnects, check **Last stage**. The first `eglInitialize` has its own 15-second deadline. Once it returns, the worker starts a fresh four-second timer. The output shows initialization time on success and the EGL error code on context failure. A driver timeout is reported separately. The last stage alone cannot establish the cause of a crash.
+2. Disable the checkbox for the default EGL path. Expect `Graphics: EGL ES 3` and `main → 91`. This mode calls the driver inside the isolated process. If the worker disconnects, check **Last stage**. The first `eglInitialize` has its own 15-second deadline. Once it returns, the worker starts a fresh four-second timer. The output shows initialization time on success and the EGL error code on context failure. A driver timeout is reported separately. The last stage alone cannot establish the cause of a crash.
 
 The default mode needs an ES 3 driver in the isolated worker. It runs offscreen. Code 1 indicates a GL error and code 2 indicates incorrect pixel values. There is no EAGL view, video decoder or Swift async scheduler.
 
@@ -109,7 +113,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.9.2 |
+| Feature | Support in 0.9.3 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |

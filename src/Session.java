@@ -24,14 +24,21 @@ final class Session implements ServiceConnection {
     private ByteBuffer stage;
     private static final String[] STEPS={"worker setup","Mach-O load","load EGL libraries","resolve GL",
         "eglGetDisplay","eglInitialize","eglChooseConfig","eglCreatePbufferSurface","eglCreateContext",
-        "eglMakeCurrent","guest code","EGL detach"};
-    Session(Main ui,boolean cpu) { this.ui=ui; this.cpu=cpu; }
+        "eglMakeCurrent","guest code","EGL detach","Android EGL relay"};
+    private final PixelRelay relay;
+    Session(Main ui,boolean cpu,boolean useRelay) {
+        this.ui=ui; this.cpu=cpu;
+        relay=useRelay?new PixelRelay():null;
+    }
+    private String relayInfo(){
+        return relay==null?"":"\nAndroid EGL relay: "+relay.status;
+    }
     private String diagnostic(String message){
         if(stage==null) return message;
         int n=stage.get(0)&255;
         if(stage.get(1)==1) message="Worker watchdog reached 4 seconds.";
         if(stage.get(1)==2) message="EGL initialization timed out after "+Worker.EGL_MS/1000+" seconds.";
-        return message+"\nLast stage: "+(n<STEPS.length?STEPS[n]:"unknown");
+        return message+relayInfo()+"\nLast stage: "+(n<STEPS.length?STEPS[n]:"unknown");
     }
 
     void open(PackageFile data,byte[] arg) {
@@ -51,6 +58,7 @@ final class Session implements ServiceConnection {
         if(transfer!=null) transfer.interrupt();
         if(stage!=null){SharedMemory.unmap(stage);stage=null;}
         if(trace!=null){trace.close();trace=null;}
+        if(relay!=null) relay.close();
         image=null; binder=null;
     }
     private void fail(String msg) {
@@ -104,7 +112,8 @@ final class Session implements ServiceConnection {
                 if(data!=null){data.program=null;data.libraries.clear();}
                 if(Thread.currentThread().isInterrupted()) return;
                 if(data!=null){
-                    in.writeInt(cpu?1:0);
+                    in.writeInt(cpu?1:relay!=null?2:0);
+                    if(relay!=null) in.writeStrongBinder(relay);
                     progress.writeToParcel(in,0);
                 }
                 in.writeByteArray(arg);
@@ -115,7 +124,7 @@ final class Session implements ServiceConnection {
                     if(!bound) return;
                     pending=false;
                     handler.removeCallbacks(timeout);
-                    ui.result(text.startsWith("Could not ") ? diagnostic(text) : text);
+                    ui.result(text.startsWith("Could not ") ? diagnostic(text) : text.startsWith("MPUI1\n")?text:text+relayInfo());
                 });
             } catch(Exception e) {
                 handler.post(()->fail("Launch error: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())));

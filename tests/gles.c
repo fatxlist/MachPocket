@@ -32,6 +32,24 @@ static unsigned failed_init(void *display,int *major,int *minor){
     assert(transitions==1);
     return 0;
 }
+static int mesa_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst){
+    assert(x>=0 && y>=0 && w<=64-x && h<=64-y);
+    // Resolve against the live Mesa context while the guest uses the relay.
+    pixel_call=NULL;
+    if(op==1){
+        glEnable(0xc11);
+        glScissor(x,y,w,h);
+        glClearColor((color&255)/255.f,((color>>8)&255)/255.f,
+                     ((color>>16)&255)/255.f,(color>>24)/255.f);
+        glClear(0x4000);
+    } else {
+        assert(op==2);
+        glReadPixels(x,y,w,h,0x1908,0x1401,dst);
+    }
+    int ok=!glGetError();
+    pixel_call=mesa_pixels;
+    return ok;
+}
 int main(void){
     unsigned char step=0;
     progress_byte=&step;
@@ -70,6 +88,14 @@ int main(void){
     gl_leave();
     assert(gl_enter());
     assert(prism_gl()==91);
+    pixel_call=mesa_pixels;
+    assert(prism_gl()==91);
+    soft_scissor(-10,-10,11,11);
+    soft_color(0,1,0,1);
+    soft_clear(0x4000);
+    soft_read(0,0,1,1,0x1908,0x1401,sample);
+    assert(!soft_get() && sample[1]==255 && sample[0]==0);
+    pixel_call=NULL;
     gl_leave();
     assert(step==11 && transitions==4);
     puts("CPU RGBA8, EGL ES3 pbuffer, color readback and context rebind passed");

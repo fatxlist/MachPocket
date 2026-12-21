@@ -193,7 +193,17 @@ static const char *run(const byte *b,size_t n,char *arg) {
         result=output;
         goto done;
     }
-    if(soft_used) line("Graphics: CPU RGBA8");
+    if(soft_used && pixel_call){
+        gl_stage(12);
+        egl_timer(1);
+        long long start=gl_millis();
+        int ready=pixel_call(0,0,0,0,0,0,NULL);
+        egl_timer(0);
+        if(!ready){result="Could not start Android EGL relay.";goto done;}
+        char info[112];
+        snprintf(info,sizeof info,"Graphics: Android EGL relay, startup: %lld ms",gl_millis()-start);
+        line(info);
+    } else if(soft_used) line("Graphics: CPU RGBA8");
     if(gpu.needed){
         char info[112];
         snprintf(info,sizeof info,"Graphics: EGL ES 3, eglInitialize: %lld ms",init_ms);
@@ -245,9 +255,11 @@ JNIEXPORT jint JNICALL Java_dev_machpocket_Compatibility_probe(JNIEnv *e,jclass 
     (*e)->ReleaseStringUTFChars(e,library,path);
     return result;
 }
-JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls,jboolean cpu,jobject stage){
+static int relay_mode;
+JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls,jint mode,jobject stage){
     (void)cls;
-    cpu_gl=cpu;
+    cpu_gl=mode==1;
+    relay_mode=mode==2;
     if(stage && (*e)->GetDirectBufferCapacity(e,stage)>=2)
         progress_byte=(*e)->GetDirectBufferAddress(e,stage);
     gl_stage(1);
@@ -256,7 +268,19 @@ JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls
 // on the calling thread during run(), never during a subsequent tap.
 static JNIEnv *worker_env;
 static jobject worker_instance;
-static jmethodID timer_method;
+static jmethodID timer_method,pixels_method;
+static pthread_t owner_thread;
+static int relay_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst){
+    if(!pthread_equal(owner_thread,pthread_self())) return 0;
+    JNIEnv *e=worker_env;
+    jbyteArray reply=(*e)->CallObjectMethod(e,worker_instance,pixels_method,op,x,y,w,h,(jint)color);
+    if(!reply) return 0;
+    int len=op==2?w*h*4:0;
+    int ok=(*e)->GetArrayLength(e,reply)==len;
+    if(ok && len) (*e)->GetByteArrayRegion(e,reply,0,len,dst);
+    (*e)->DeleteLocalRef(e,reply);
+    return ok;
+}
 static void set_egl_timer(int active){
     (*worker_env)->CallVoidMethod(worker_env,worker_instance,timer_method,(jboolean)active);
 }
@@ -268,16 +292,23 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
     char a[257]={0};
     int size=(*e)->GetArrayLength(e,arg);
     (*e)->GetByteArrayRegion(e,arg,0,size>256?256:size,(jbyte*)a);
-    if(data && !cpu_gl){
+    if((data && !cpu_gl) || relay_mode){
         jclass cls=(*e)->GetObjectClass(e,worker);
         if(!cls) return NULL;
         timer_method=(*e)->GetMethodID(e,cls,"initializingEgl","(Z)V");
         if(!timer_method) return NULL;
+        if(relay_mode){
+            pixels_method=(*e)->GetMethodID(e,cls,"pixels","(IIIIII)[B");
+            if(!pixels_method) return NULL;
+            owner_thread=pthread_self();
+            pixel_call=relay_pixels;
+        }
         worker_env=e;
         worker_instance=worker;
         egl_timer=set_egl_timer;
     }
     const char *s=data?run(b,(size_t)bytes,a):guest_tap((unsigned char)a[0]);
+    pixel_call=NULL;
     egl_timer=NULL;
     worker_instance=NULL;
     worker_env=NULL;
