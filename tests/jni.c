@@ -35,7 +35,7 @@ int main(int argc,char **argv){
     JNIEnv env=&table;
     void *lib=dlopen("./build/extracted.so",RTLD_NOW);
     if(!lib){puts(dlerror());return 2;}
-    jbyteArray (*call)(JNIEnv*,jclass,jobject,jbyteArray,jboolean)=dlsym(lib,"Java_dev_machpocket_Worker_execute");
+    jbyteArray (*call)(JNIEnv*,jobject,jobject,jbyteArray,jboolean)=dlsym(lib,"Java_dev_machpocket_Worker_execute");
     jint (*probe)(JNIEnv*,jclass,jstring,jstring)=dlsym(lib,"Java_dev_machpocket_Compatibility_probe");
     jstring media=(jstring)"/System/Library/Frameworks/CoreMedia.framework/CoreMedia";
     jstring gl=(jstring)"/System/Library/Frameworks/OpenGLES.framework/OpenGLES";

@@ -30,6 +30,7 @@ final class Session implements ServiceConnection {
         if(stage==null) return message;
         int n=stage.get(0)&255;
         if(stage.get(1)==1) message="Worker watchdog reached 4 seconds.";
+        if(stage.get(1)==2) message="EGL initialization timed out after "+Worker.EGL_MS/1000+" seconds.";
         return message+"\nLast stage: "+(n<STEPS.length?STEPS[n]:"unknown");
     }
 
@@ -73,7 +74,8 @@ final class Session implements ServiceConnection {
         pending=true;
         handler.removeCallbacks(timeout);
         boolean disk=data!=null && data.payloadSize()>32*PackageFile.MIB;
-        handler.postDelayed(timeout,disk?120000:8000);
+        // Include setup, driver initialization and a fresh execution interval.
+        handler.postDelayed(timeout,disk?120000:data!=null && !cpu?Worker.EGL_MS+12000:8000);
         transfer=new Thread(()->{
             Parcel in=Parcel.obtain(),out=Parcel.obtain();
             File tmp=null;

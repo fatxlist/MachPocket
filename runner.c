@@ -187,9 +187,18 @@ static const char *run(const byte *b,size_t n,char *arg) {
     }
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};
     typedef int (*Start)(int,char**,char**,char**);
-    if(!gl_enter()){result="Could not create an offscreen EGL ES 3 context.";goto done;}
+    if(!gl_enter()){
+        snprintf(output,sizeof output,"Could not create an offscreen EGL ES 3 context. EGL error 0x%04x, eglInitialize: %lld ms",
+                 (unsigned)gpu.GetError(),init_ms);
+        result=output;
+        goto done;
+    }
     if(soft_used) line("Graphics: CPU RGBA8");
-    if(gpu.needed) line("Graphics: EGL ES 3");
+    if(gpu.needed){
+        char info[112];
+        snprintf(info,sizeof info,"Graphics: EGL ES 3, eglInitialize: %lld ms",init_ms);
+        line(info);
+    }
     gl_stage(10);
     int status=((Start)(mem+entry))(*arg?2:1,argv,empty,empty);
     gl_leave();
@@ -243,16 +252,35 @@ JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls
         progress_byte=(*e)->GetDirectBufferAddress(e,stage);
     gl_stage(1);
 }
-JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass cls,jobject data,jbyteArray arg,jboolean fileBacked){
+// Worker serializes transactions. These local JNI references are valid only
+// on the calling thread during run(), never during a subsequent tap.
+static JNIEnv *worker_env;
+static jobject worker_instance;
+static jmethodID timer_method;
+static void set_egl_timer(int active){
+    (*worker_env)->CallVoidMethod(worker_env,worker_instance,timer_method,(jboolean)active);
+}
+JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobject worker,jobject data,jbyteArray arg,jboolean fileBacked){
     mapped_input=data && fileBacked;
-    (void)cls;
     const byte *b=data?(*e)->GetDirectBufferAddress(e,data):NULL;
     jlong bytes=data?(*e)->GetDirectBufferCapacity(e,data):0;
     if(data && (!b || bytes<0)) return NULL;
     char a[257]={0};
     int size=(*e)->GetArrayLength(e,arg);
     (*e)->GetByteArrayRegion(e,arg,0,size>256?256:size,(jbyte*)a);
+    if(data && !cpu_gl){
+        jclass cls=(*e)->GetObjectClass(e,worker);
+        if(!cls) return NULL;
+        timer_method=(*e)->GetMethodID(e,cls,"initializingEgl","(Z)V");
+        if(!timer_method) return NULL;
+        worker_env=e;
+        worker_instance=worker;
+        egl_timer=set_egl_timer;
+    }
     const char *s=data?run(b,(size_t)bytes,a):guest_tap((unsigned char)a[0]);
+    egl_timer=NULL;
+    worker_instance=NULL;
+    worker_env=NULL;
     jsize n=strlen(s);
     jbyteArray out=(*e)->NewByteArray(e,n);
     if(out) (*e)->SetByteArrayRegion(e,out,0,n,(const jbyte*)s);

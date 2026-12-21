@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Offscreen ES 3.0. No UIKit drawable or EAGL object emulation.
 #include <dlfcn.h>
+#include <time.h>
+static void (*egl_timer)(int);
+static long long init_ms;
+static long long gl_millis(void){
+    struct timespec t;
+    return clock_gettime(CLOCK_MONOTONIC,&t)?0:(long long)t.tv_sec*1000+t.tv_nsec/1000000;
+}
 #include "softgl.h"
 static int cpu_gl,soft_used;
 static volatile unsigned char *progress_byte;
@@ -35,6 +42,7 @@ static int gl_known(const char *sym){
 static struct {
     void *egl,*gles,*display,*surface,*context;
     void *(*GetDisplay)(void *);
+    int (*GetError)(void);
     unsigned (*Initialize)(void *,int *,int *);
     unsigned (*ChooseConfig)(void *,const int *,void **,int,int *);
     void *(*CreatePbufferSurface)(void *,void *,const int *);
@@ -55,6 +63,7 @@ static int gl_load(void){
     if(!gpu.egl) return 0;
 #define LOAD(f) if(!(gpu.f=dlsym(gpu.egl,"egl" #f))) return 0
     LOAD(GetDisplay);
+    LOAD(GetError);
     LOAD(Initialize);
     LOAD(ChooseConfig);
     LOAD(CreatePbufferSurface);
@@ -91,7 +100,12 @@ static int gl_enter(void){
         gpu.display=gpu.GetDisplay(NULL);
         if(!gpu.display) return 0;
         gl_stage(5);
-        if(!gpu.Initialize(gpu.display,NULL,NULL)) return 0;
+        if(egl_timer) egl_timer(1);
+        long long start=gl_millis();
+        unsigned ok=gpu.Initialize(gpu.display,NULL,NULL);
+        init_ms=gl_millis()-start;
+        if(egl_timer) egl_timer(0);
+        if(!ok) return 0;
         gl_stage(6);
         if(!gpu.ChooseConfig(gpu.display,attrs,&config,1,&count) || !count) return 0;
         gl_stage(7);

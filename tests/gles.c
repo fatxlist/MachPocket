@@ -16,6 +16,22 @@
 #define glGetError ((unsigned(*)(void))gl_symbol("_glGetError"))
 #include "Prism.c"
 #undef main
+static int transitions;
+static void check_timer(int active){
+    assert(*progress_byte==5 && active==!(transitions%2));
+    transitions++;
+}
+static unsigned (*real_init)(void*,int*,int*);
+static unsigned delayed_init(void *display,int *major,int *minor){
+    assert(transitions==3);
+    struct timespec delay={4,100000000};
+    while(nanosleep(&delay,&delay)!=0){}
+    return real_init(display,major,minor);
+}
+static unsigned failed_init(void *display,int *major,int *minor){
+    assert(transitions==1);
+    return 0;
+}
 int main(void){
     unsigned char step=0;
     progress_byte=&step;
@@ -38,7 +54,13 @@ int main(void){
     void (*color)(float,float,float,float)=(void*)gl_symbol("_glClearColor");
     void (*clear)(unsigned)=(void*)gl_symbol("_glClear");
     void (*read_pixel)(int,int,int,int,unsigned,unsigned,void*)=(void*)gl_symbol("_glReadPixels");
-    assert(color && clear && read_pixel && !gl_symbol("_glUnlisted") && gl_enter());
+    assert(color && clear && read_pixel && !gl_symbol("_glUnlisted"));
+    egl_timer=check_timer;
+    real_init=gpu.Initialize;
+    gpu.Initialize=failed_init;
+    assert(!gl_enter() && transitions==2 && step==5);
+    gpu.Initialize=delayed_init;
+    assert(gl_enter() && transitions==4 && init_ms>=4000);
     assert(step==9);
     unsigned char rgba[4]={0};
     color(1,0,1,1);
@@ -49,6 +71,6 @@ int main(void){
     assert(gl_enter());
     assert(prism_gl()==91);
     gl_leave();
-    assert(step==11);
+    assert(step==11 && transitions==4);
     puts("CPU RGBA8, EGL ES3 pbuffer, color readback and context rebind passed");
 }

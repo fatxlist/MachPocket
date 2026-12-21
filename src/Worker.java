@@ -8,25 +8,47 @@ import java.nio.channels.FileChannel;
 import java.io.IOException;
 
 public final class Worker extends Service {
-    private static native byte[] execute(ByteBuffer program, byte[] argument, boolean fileBacked);
+    private native byte[] execute(ByteBuffer program, byte[] argument, boolean fileBacked);
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
     private volatile ByteBuffer stage;
     private static native void configure(boolean cpu,ByteBuffer stage);
     private void terminate() { android.os.Process.killProcess(android.os.Process.myPid()); }
 
-    @Override public IBinder onBind(Intent intent) {
-        Handler handler=new Handler(Looper.getMainLooper());
-        Runnable watchdog=()->{
-            ByteBuffer trace=stage;
-            if(trace!=null) trace.put(1,(byte)1);
-            terminate();
+    static final int EGL_MS=15000;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private Runnable watchdog;
+
+    // The Binder thread and main looper can race when a timer expires.
+    // Ignore a callback already dequeued for a previous phase.
+    private synchronized void arm(int ms,byte reason) {
+        disarm();
+        watchdog=new Runnable(){
+            @Override public void run(){
+                synchronized(Worker.this){
+                    if(watchdog!=this) return;
+                    if(stage!=null) stage.put(1,reason);
+                    terminate();
+                }
+            }
         };
+        handler.postDelayed(watchdog,ms);
+    }
+    private synchronized void disarm(){
+        if(watchdog!=null) handler.removeCallbacks(watchdog);
+        watchdog=null;
+    }
+    // Called from the native loader only around the first eglInitialize.
+    private void initializingEgl(boolean active){
+        if(active) arm(EGL_MS,(byte)2);
+        else arm(4000,(byte)1);
+    }
+    @Override public IBinder onBind(Intent intent) {
         return new Binder() {
             @Override protected synchronized boolean onTransact(int code,Parcel in,Parcel out,int flags) throws RemoteException {
                 if (code!=RUN && code!=TAP) return super.onTransact(code,in,out,flags);
                 if (out==null || started!=(code==TAP)) return false;
-                handler.postDelayed(watchdog,4000);
+                arm(4000,(byte)1);
                 ByteBuffer program=null;
                 boolean shared=false;
                 try {
@@ -61,7 +83,7 @@ public final class Worker extends Service {
                     out.writeNoException();
                     out.writeByteArray(result);
                     return true;
-                } finally { if(shared) SharedMemory.unmap(program); handler.removeCallbacks(watchdog); }
+                } finally { if(shared) SharedMemory.unmap(program); disarm(); }
             }
         };
     }
