@@ -188,6 +188,9 @@ static const char *run(const byte *b,size_t n,char *arg) {
     char name[]="MachPocket", *argv[]={name,*arg?arg:NULL,NULL}, *empty[]={NULL};
     typedef int (*Start)(int,char**,char**,char**);
     if(!gl_enter()){result="Could not create an offscreen EGL ES 3 context.";goto done;}
+    if(soft_used) line("Graphics: CPU RGBA8");
+    if(gpu.needed) line("Graphics: EGL ES 3");
+    gl_stage(10);
     int status=((Start)(mem+entry))(*arg?2:1,argv,empty,empty);
     gl_leave();
     if(bridge_error){result=bridge_reason();goto done;}
@@ -201,6 +204,7 @@ done:
 }
 static const char *guest_tap(unsigned index){
     if(!gl_enter()) return "Could not rebind EGL context.";
+    gl_stage(10);
     const char *result=tap(index);
     gl_leave();
     return result;
@@ -209,6 +213,7 @@ static const char *guest_tap(unsigned index){
 int main(int argc,char **argv){
     static byte data[80*1024*1024+12+4*MAX_LIBRARIES];
     size_t n=fread(data,1,sizeof data,stdin);
+    cpu_gl=1;
     puts(run(data,n,argc>1?argv[1]:""));
     for(int i=2;i<argc;i++) puts(guest_tap(argv[i][0]-'0'));
     return 0;
@@ -230,6 +235,13 @@ JNIEXPORT jint JNICALL Java_dev_machpocket_Compatibility_probe(JNIEnv *e,jclass 
     }
     (*e)->ReleaseStringUTFChars(e,library,path);
     return result;
+}
+JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls,jboolean cpu,jobject stage){
+    (void)cls;
+    cpu_gl=cpu;
+    if(stage && (*e)->GetDirectBufferCapacity(e,stage)>=2)
+        progress_byte=(*e)->GetDirectBufferAddress(e,stage);
+    gl_stage(1);
 }
 JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jclass cls,jobject data,jbyteArray arg,jboolean fileBacked){
     mapped_input=data && fileBacked;

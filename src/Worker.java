@@ -11,11 +11,17 @@ public final class Worker extends Service {
     private static native byte[] execute(ByteBuffer program, byte[] argument, boolean fileBacked);
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
+    private volatile ByteBuffer stage;
+    private static native void configure(boolean cpu,ByteBuffer stage);
     private void terminate() { android.os.Process.killProcess(android.os.Process.myPid()); }
 
     @Override public IBinder onBind(Intent intent) {
         Handler handler=new Handler(Looper.getMainLooper());
-        Runnable watchdog=this::terminate;
+        Runnable watchdog=()->{
+            ByteBuffer trace=stage;
+            if(trace!=null) trace.put(1,(byte)1);
+            terminate();
+        };
         return new Binder() {
             @Override protected synchronized boolean onTransact(int code,Parcel in,Parcel out,int flags) throws RemoteException {
                 if (code!=RUN && code!=TAP) return super.onTransact(code,in,out,flags);
@@ -40,7 +46,13 @@ public final class Worker extends Service {
                                 shared=true;
                             } catch(android.system.ErrnoException e){return false;}
                         }
+                        boolean cpu=in.readInt()!=0;
+                        try(SharedMemory trace=SharedMemory.CREATOR.createFromParcel(in)){
+                            if(trace.getSize()<2) return false;
+                            stage=trace.mapReadWrite();
+                        } catch(android.system.ErrnoException e){return false;}
                         System.loadLibrary("pocket");
+                        configure(cpu,stage);
                         started=true;
                     }
                     byte[] arg=in.createByteArray();

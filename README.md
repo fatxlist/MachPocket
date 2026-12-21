@@ -5,11 +5,11 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.9.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.9.1** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/MachPocket-0.9.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/MachPocket-0.9.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/4bd1b1410437643f53bc012079a3795625b9c33c/v0.9.1/MachPocket-0.9.1-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/4bd1b1410437643f53bc012079a3795625b9c33c/v0.9.1/MachPocket-0.9.1.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
 
 ## Prism checks
 
@@ -20,7 +20,12 @@ Open each IPA in MachPocket and choose Run. Both probes use [the same C source](
 | [Prism.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/Prism.ipa) | `main → 90` | Numeric CMTime, contiguous CMBlockBuffer, Date reference time and synchronous Swift task allocation |
 | [PrismGL.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/PrismGL.ipa) | `main → 91` | Scissor and clear operations on a 64 × 64 EGL surface, followed by a red and blue pixel check |
 
-PrismGL needs an ES 3 driver in the isolated worker. It runs offscreen. Code 1 indicates a GL error and code 2 indicates incorrect pixel values. There is no EAGL view, video decoder or Swift async scheduler.
+To diagnose a PrismGL failure on 0.9.1, run the same IPA twice and save each report before starting the next run.
+
+1. Enable **CPU graphics test** before picking the IPA. Expect `Graphics: CPU RGBA8` and `main → 91`. The [software framebuffer](softgl.h) supports only clear, scissor, viewport validation, error queries and in-bounds RGBA8 reads. Other GL imports can fail to link.
+2. Disable the checkbox for the default EGL path. Expect `Graphics: EGL ES 3` and `main → 91`. Only this run exercises the driver. If the worker disconnects, check **Last stage**. The report flags the four-second watchdog when it records a timeout before termination. The last stage alone cannot establish the cause of a crash.
+
+The default mode needs an ES 3 driver in the isolated worker. It runs offscreen. Code 1 indicates a GL error and code 2 indicates incorrect pixel values. There is no EAGL view, video decoder or Swift async scheduler.
 
 On Android, the compatibility report labels sampled system imports. `[bridge]` means a handler exists, `[EGL]` requires driver lookup and `[missing]` has no handler. Unchecked entries include local library imports. These counts cover inspected entries only. A handler can still reject unsupported arguments.
 
@@ -104,7 +109,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.9.0 |
+| Feature | Support in 0.9.1 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |

@@ -103,3 +103,8 @@ result=run(prism)
 assert "Prism" in result and "main → 90" in result,result
 assert "_CMTimeFaux" in run(prism.replace(b"_CMTimeMake\0",b"_CMTimeFaux\0"))
 print("Prism time, contiguous buffer and synchronous Swift ABI checks passed")
+gl=pathlib.Path("build/runtime/PrismGL").read_bytes()
+result=run(gl)
+assert "Graphics: CPU RGBA8" in result and "main → 91" in result,result
+assert "_glReadPixBAD" in run(gl.replace(b"_glReadPixels",b"_glReadPixBAD"))
+print("PrismGL ARM64 CPU pixel readback and unsupported import passed")

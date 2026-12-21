@@ -19,14 +19,28 @@ final class Session implements ServiceConnection {
     private boolean bound,pending;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable timeout=()->fail("Timed out.");
-    Session(Main ui) { this.ui=ui; }
+    private final boolean cpu;
+    private SharedMemory trace;
+    private ByteBuffer stage;
+    private static final String[] STEPS={"worker setup","Mach-O load","load EGL libraries","resolve GL",
+        "eglGetDisplay","eglInitialize","eglChooseConfig","eglCreatePbufferSurface","eglCreateContext",
+        "eglMakeCurrent","guest code","EGL detach"};
+    Session(Main ui,boolean cpu) { this.ui=ui; this.cpu=cpu; }
+    private String diagnostic(String message){
+        if(stage==null) return message;
+        int n=stage.get(0)&255;
+        if(stage.get(1)==1) message="Worker watchdog reached 4 seconds.";
+        return message+"\nLast stage: "+(n<STEPS.length?STEPS[n]:"unknown");
+    }
 
     void open(PackageFile data,byte[] arg) {
         image=data; argument=arg;
         try {
+            trace=SharedMemory.create("progress",2);
+            stage=trace.mapReadOnly();
             bound=ui.bindIsolatedService(new Intent(ui,Worker.class),Context.BIND_AUTO_CREATE,
                 "job"+UUID.randomUUID().toString().replace("-",""),ui.getMainExecutor(),this);
-        } catch(RuntimeException ignored) {}
+        } catch(RuntimeException | android.system.ErrnoException ignored) {}
         if(bound) handler.postDelayed(timeout,8000);
         else ui.result("Android failed to create an isolated process.");
     }
@@ -34,13 +48,15 @@ final class Session implements ServiceConnection {
         handler.removeCallbacks(timeout);
         if(bound) { bound=false; ui.unbindService(this); }
         if(transfer!=null) transfer.interrupt();
+        if(stage!=null){SharedMemory.unmap(stage);stage=null;}
+        if(trace!=null){trace.close();trace=null;}
         image=null; binder=null;
     }
     private void fail(String msg) {
-        if(bound) ui.result(msg);
+        if(bound) ui.result(diagnostic(msg));
     }
     @Override public void onServiceDisconnected(ComponentName name) {
-        fail("Process crashed or exceeded the 4-second limit.");
+        fail("Worker disconnected.");
     }
     @Override public void onServiceConnected(ComponentName name,IBinder remote) {
         if(!bound) return;
@@ -53,6 +69,7 @@ final class Session implements ServiceConnection {
     }
     private void call(PackageFile data,byte[] arg) {
         IBinder remote=binder;
+        SharedMemory progress=trace;
         pending=true;
         handler.removeCallbacks(timeout);
         boolean disk=data!=null && data.payloadSize()>32*PackageFile.MIB;
@@ -84,6 +101,10 @@ final class Session implements ServiceConnection {
                 }
                 if(data!=null){data.program=null;data.libraries.clear();}
                 if(Thread.currentThread().isInterrupted()) return;
+                if(data!=null){
+                    in.writeInt(cpu?1:0);
+                    progress.writeToParcel(in,0);
+                }
                 in.writeByteArray(arg);
                 if(!remote.transact(data==null?Worker.TAP:Worker.RUN,in,out,0)) throw new IOException();
                 out.readException();
@@ -92,7 +113,7 @@ final class Session implements ServiceConnection {
                     if(!bound) return;
                     pending=false;
                     handler.removeCallbacks(timeout);
-                    ui.result(text);
+                    ui.result(text.startsWith("Could not ") ? diagnostic(text) : text);
                 });
             } catch(Exception e) {
                 handler.post(()->fail("Launch error: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())));

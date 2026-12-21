@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Offscreen ES 3.0. No UIKit drawable or EAGL object emulation.
 #include <dlfcn.h>
+#include "softgl.h"
+static int cpu_gl,soft_used;
+static volatile unsigned char *progress_byte;
+static void gl_stage(unsigned char n){if(progress_byte) *progress_byte=n;}
 #define GL_PATH "/System/Library/Frameworks/OpenGLES.framework/OpenGLES"
 static const char *const gl_names[]={
     "ActiveTexture","AttachShader","BeginQuery","BeginTransformFeedback","BindAttribLocation",
@@ -41,6 +45,7 @@ static struct {
 } gpu;
 static int gl_load(void){
     if(gpu.egl) return gpu.ready;
+    gl_stage(2);
 #ifdef POCKET_MESA
     gpu.egl=dlopen("libEGL.so.1",RTLD_NOW|RTLD_LOCAL);
 #else
@@ -60,7 +65,13 @@ static int gl_load(void){
     return gpu.ready=1;
 }
 static uintptr_t gl_symbol(const char *sym){
+    if(cpu_gl){
+        uintptr_t p=soft_symbol(sym);
+        if(p) soft_used=1;
+        return p;
+    }
     if(!gl_known(sym) || !gl_load()) return 0;
+    gl_stage(3);
     void *p=gpu.gles?dlsym(gpu.gles,sym+1):NULL;
     if(!p) p=gpu.GetProcAddress(sym+1);
     if(p) gpu.needed=1;
@@ -76,16 +87,24 @@ static int gl_enter(void){
         const int attrs[]={0x3033,1,0x3040,0x40,0x3024,8,0x3023,8,0x3022,8,0x3021,8,0x3038};
         const int surface[]={0x3057,64,0x3056,64,0x3038};
         const int context[]={0x3098,3,0x3038};
+        gl_stage(4);
         gpu.display=gpu.GetDisplay(NULL);
-        if(!gpu.display || !gpu.Initialize(gpu.display,NULL,NULL) ||
-           !gpu.ChooseConfig(gpu.display,attrs,&config,1,&count) || !count) return 0;
+        if(!gpu.display) return 0;
+        gl_stage(5);
+        if(!gpu.Initialize(gpu.display,NULL,NULL)) return 0;
+        gl_stage(6);
+        if(!gpu.ChooseConfig(gpu.display,attrs,&config,1,&count) || !count) return 0;
+        gl_stage(7);
         gpu.surface=gpu.CreatePbufferSurface(gpu.display,config,surface);
         if(!gpu.surface) return 0;
+        gl_stage(8);
         gpu.context=gpu.CreateContext(gpu.display,config,NULL,context);
         if(!gpu.context) return 0;
     }
+    gl_stage(9);
     return gpu.MakeCurrent(gpu.display,gpu.surface,gpu.surface,gpu.context)!=0;
 }
 static void gl_leave(void){
+    if(gpu.context) gl_stage(11);
     if(gpu.context) gpu.MakeCurrent(gpu.display,NULL,NULL,NULL);
 }

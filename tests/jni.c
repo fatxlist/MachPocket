@@ -43,6 +43,9 @@ int main(int argc,char **argv){
        probe(&env,NULL,media,(jstring)"_CMTimeFaux")!=0 ||
        probe(&env,NULL,gl,(jstring)"_glReadPixels")!=2 ||
        probe(&env,NULL,(jstring)"unknown",(jstring)"_missing")!=-1) return 3;
+    void (*configure)(JNIEnv*,jclass,jboolean,jobject)=dlsym(lib,"Java_dev_machpocket_Worker_configure");
+    if(!configure) return 5;
+    configure(&env,NULL,JNI_TRUE,NULL);
     struct stat st;
     if(!fstat(0,&st) && S_ISREG(st.st_mode) && st.st_size>0){
         image.length=st.st_size;
