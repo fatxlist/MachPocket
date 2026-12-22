@@ -12,13 +12,13 @@ public final class Worker extends Service {
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
     private IBinder relay;
-    private int commands(byte[] batch,boolean present){
+    private long commands(int bytes,boolean present){
         Parcel in=Parcel.obtain(),out=Parcel.obtain();
         try {
             in.writeInt(present?1:0);
-            in.writeByteArray(batch);
+            in.writeInt(bytes);
             if(!relay.transact(IBinder.FIRST_CALL_TRANSACTION+1,in,out,0)) return 0;
-            int result=out.readInt();
+            long result=out.readLong();
             if(result!=0 && present) arm(4000,(byte)1);
             return result;
         } catch(Exception e){return 0;}
@@ -94,7 +94,7 @@ public final class Worker extends Service {
                         int mode=in.readInt();
                         if(mode==2) relay=in.readStrongBinder();
                         try(SharedMemory trace=SharedMemory.CREATOR.createFromParcel(in)){
-                            if(trace.getSize()<2) return false;
+                            if(trace.getSize()<(mode==2?PixelRelay.TRACE_SIZE:2)) return false;
                             stage=trace.mapReadWrite();
                         } catch(android.system.ErrnoException e){return false;}
                         System.loadLibrary("pocket");

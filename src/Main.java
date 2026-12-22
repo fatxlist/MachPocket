@@ -18,7 +18,9 @@ public final class Main extends Activity {
     private TextView output, status;
     private Button pick, demo, pulse;
     private EditText arg;
-    private CheckBox cpuGL,relayGL;
+    private CheckBox cpuGL,relayGL,fullGL;
+    private TextureView expanded;
+    private TextView overlay;
     private TextureView screen;
     private TextView metrics;
     private Button stopFrames;
@@ -45,7 +47,7 @@ public final class Main extends Activity {
         cancel.setVisibility(View.GONE);
     }
     private PackageFile current;
-    private String report="MachPocket 0.11.0";
+    private String report="MachPocket 0.12.0";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -71,7 +73,7 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.11.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.12.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("iOS ARM64 executables on Android. System API support is limited.",16,muted,6);
         pick=action("Pick IPA or Mach-O",mint,ink);
@@ -84,8 +86,14 @@ public final class Main extends Activity {
         relayGL.setTextColor(muted);
         relayGL.setButtonTintList(android.content.res.ColorStateList.valueOf(mint));
         add(relayGL,6);
+        fullGL=new CheckBox(this);
+        fullGL.setText("Full screen · Android EGL relay");
+        fullGL.setButtonTintList(android.content.res.ColorStateList.valueOf(mint));
+        fullGL.setTextColor(muted);
+        add(fullGL,0);
+        fullGL.setOnCheckedChangeListener((v,on)->{if(on) relayGL.setChecked(true);});
         add(cpuGL,0);
-        relayGL.setOnCheckedChangeListener((v,on)->{if(on) cpuGL.setChecked(false);});
+        relayGL.setOnCheckedChangeListener((v,on)->{if(on) cpuGL.setChecked(false);else fullGL.setChecked(false);});
         cpuGL.setOnCheckedChangeListener((v,on)->{if(on) relayGL.setChecked(false);});
         progress=label("",15,mint,12);
         cancel=action("Cancel import",0xff233449,white);
@@ -194,7 +202,7 @@ public final class Main extends Activity {
         }
     }
     private void busy(boolean b) {
-        for(View v:new View[]{pick,demo,pulse,score,examples,hello,linked,export,arg}) v.setEnabled(!b);
+        for(View v:new View[]{cpuGL,relayGL,fullGL,pick,demo,pulse,score,examples,hello,linked,export,arg}) v.setEnabled(!b);
         for(int i=0;i<library.getChildCount();i++){
             View row=library.getChildAt(i);
             if(row instanceof LinearLayout) for(int j=0;j<2;j++) ((LinearLayout)row).getChildAt(j).setEnabled(!b);
@@ -204,6 +212,11 @@ public final class Main extends Activity {
     private void closeSession() {
         if(active!=null) active.close();
         active=null;
+        if(expanded!=null){
+            expanded.setSurfaceTextureListener(null);
+            expanded.setOnTouchListener(null);
+            expanded=null; overlay=null;
+        }
         if(fullscreen!=null) fullscreen.dismiss();
         fullscreen=null; stage=null;
         if(temporary!=null) temporary.delete();
@@ -214,7 +227,7 @@ public final class Main extends Activity {
         screen.setVisibility(View.GONE);
         metrics.setVisibility(View.GONE);
         closeSession(); busy(true); output.setText("Reading file…");
-        report="MachPocket 0.11.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.12.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
@@ -304,33 +317,76 @@ public final class Main extends Activity {
     }
     void prepareScreen(PixelRelay relay){
         if(active==null || !active.owns(relay) || isDestroyed()) return;
-        int side=Math.max(1,body.getWidth()-body.getPaddingLeft()-body.getPaddingRight());
-        screen.setLayoutParams(new LinearLayout.LayoutParams(-1,side));
-        screen.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+        boolean full=fullGL.isChecked();
+        if(full){
+            fullscreen=new Dialog(this,android.R.style.Theme_Material_NoActionBar_Fullscreen);
+            FrameLayout panel=new FrameLayout(this);
+            panel.setBackgroundColor(ink);
+            expanded=new TextureView(this);
+            panel.addView(expanded,new FrameLayout.LayoutParams(-1,-1));
+            LinearLayout bar=new LinearLayout(this);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(dp(16),dp(8),dp(12),dp(24));
+            bar.setBackgroundColor(0x9a07111b);
+            overlay=new TextView(this);
+            overlay.setTextColor(mint);
+            overlay.setTextSize(13);
+            overlay.setText("Waiting for display sync…");
+            bar.addView(overlay,new LinearLayout.LayoutParams(0,-2,1));
+            Button stop=new Button(this);
+            stop.setText("Stop");
+            stop.setTextColor(white);
+            stop.setAllCaps(false);
+            stop.setBackground(shape(0xff233449));
+            stop.setOnClickListener(v->{if(active!=null) active.stopFrames();});
+            bar.addView(stop,new LinearLayout.LayoutParams(dp(84),dp(46)));
+            panel.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+            fullscreen.setContentView(panel);
+            fullscreen.setOnCancelListener(d->{if(active!=null) active.stopFrames();});
+            report+="Full-screen graphics\n";
+        } else {
+            int side=Math.max(1,body.getWidth()-body.getPaddingLeft()-body.getPaddingRight());
+            screen.setLayoutParams(new LinearLayout.LayoutParams(-1,side));
+        }
+        TextureView target=full?expanded:screen;
+        target.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
             public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){relay.available(t);}
             public void onSurfaceTextureUpdated(SurfaceTexture t){relay.updated();}
             public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
             public boolean onSurfaceTextureDestroyed(SurfaceTexture t){return true;}
         });
-        screen.setOnTouchListener((v,e)->{
+        target.setOnTouchListener((v,e)->{
             int action=e.getActionMasked();
             boolean down=action!=MotionEvent.ACTION_UP && action!=MotionEvent.ACTION_CANCEL;
             v.getParent().requestDisallowInterceptTouchEvent(down);
-            int x=Math.max(0,Math.min(511,(int)(512*e.getX()/Math.max(1,v.getWidth()))));
-            int y=Math.max(0,Math.min(511,(int)(512*e.getY()/Math.max(1,v.getHeight()))));
-            relay.touched(x,y,down);
+            int omit=action==MotionEvent.ACTION_POINTER_UP?e.getActionIndex():-1;
+            int first=-1,second=-1;
+            for(int i=0;down && i<e.getPointerCount();i++){
+                if(i==omit) continue;
+                if(first<0 || e.getPointerId(i)<e.getPointerId(first)){second=first;first=i;}
+                else if(second<0 || e.getPointerId(i)<e.getPointerId(second)) second=i;
+            }
+            int count=second>=0?2:first>=0?1:0;
+            if(first<0) first=0;
+            if(second<0) second=first;
+            relay.touched(coord(e.getX(first),v.getWidth()),coord(e.getY(first),v.getHeight()),
+                coord(e.getX(second),v.getWidth()),coord(e.getY(second),v.getHeight()),count);
             if(action==MotionEvent.ACTION_UP) v.performClick();
             return true;
         });
         stopFrames.setVisibility(View.VISIBLE);
+        if(full){showImmersive();return;}
         screen.setVisibility(View.VISIBLE);
         metrics.setVisibility(View.VISIBLE);
         metrics.setText("Waiting for display sync…");
         if(screen.isAvailable()) relay.available(screen.getSurfaceTexture());
         root.post(()->root.scrollTo(0,status.getTop()));
     }
+    private static int coord(float x,int size){
+        return Math.max(0,Math.min(511,(int)(512*x/Math.max(1,size))));
+    }
     void timing(PixelRelay relay,String text){
-        if(active!=null && active.owns(relay)){metrics.setText(text);active.heartbeat();}
+        if(active!=null && active.owns(relay)){metrics.setText(text);if(overlay!=null) overlay.setText(text);active.heartbeat();}
     }
     void result(String text) {
         if(isDestroyed()) return;
@@ -353,6 +409,9 @@ public final class Main extends Activity {
         stage.setPadding(dp(24),dp(64),dp(24),dp(48)); stage.setBackgroundColor(ink);
         scroll.addView(stage); fullscreen.setContentView(scroll);
         fullscreen.setOnCancelListener(d->result("Window closed."));
+        showImmersive();
+    }
+    private void showImmersive(){
         fullscreen.show();
         Window win=fullscreen.getWindow();
         win.setLayout(-1,-1);

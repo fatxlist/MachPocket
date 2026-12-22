@@ -251,3 +251,15 @@ import zipfile
 with zipfile.ZipFile("Tide.ipa","w",zipfile.ZIP_DEFLATED) as z:
     z.write("Tide","Payload/Tide.app/Tide")
 PY
+
+stub drift /System/Library/Frameworks/OpenGLES.framework/OpenGLES '_glCreateShader, _glShaderSource, _glCompileShader, _glCreateProgram, _glAttachShader, _glLinkProgram, _glUseProgram, _glGenTextures, _glActiveTexture, _glBindTexture, _glTexParameteri, _glGetUniformLocation, _glUniform1f, _glUniform1i, _glViewport, _glDrawArrays, _glFlush, _glGetError'
+stub gestures /System/Library/Frameworks/UIKit.framework/UIKit '_MPPollTouches, _MPTextureNamed'
+compile ../../tests/Drift.c -o drift.o
+link -o Drift drift.o drift.tbd gestures.tbd tick.tbd -lSystem
+java -Djava.awt.headless=true ../../tests/DriftArt.java
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile("Drift.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    for name in ("Drift","Balloon.png","Dusk.jpg"):
+        z.write(name,"Payload/Drift.app/"+name)
+PY

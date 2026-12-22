@@ -18,7 +18,9 @@ final class FrameStream {
             require(source!=null && end[i]+last*stride[i]<=source.limit());
         }
     }
-    int batches,commands;
+    interface TextureSource { void upload(String name); }
+    TextureSource textureSource;
+    int batches,commands,images;
     private static void require(boolean valid){
         if(!valid) throw new IllegalArgumentException("Invalid GLES command");
     }
@@ -42,7 +44,10 @@ final class FrameStream {
         return StandardCharsets.UTF_8.decode(data(b,b.getInt(),limit)).toString();
     }
     void run(byte[] packet,int width,int height){
-        ByteBuffer b=ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
+        run(packet,packet.length,width,height);
+    }
+    void run(byte[] packet,int length,int width,int height){
+        ByteBuffer b=ByteBuffer.wrap(packet,0,length).order(ByteOrder.LITTLE_ENDIAN);
         batches++;
         int draws=0,ops=0;
         while(b.hasRemaining()){
@@ -150,6 +155,14 @@ final class FrameStream {
                     checkVertices(last);
                     glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_SHORT,offset);break;
                 }
+                case 26:
+                    require(textureSource!=null && b.getInt()==0 && images<16);
+                    textureSource.upload(text(b,255));
+                    images++;break;
+                case 27:
+                    int unit=b.getInt();
+                    require(unit>=GL_TEXTURE0 && unit<GL_TEXTURE0+4);
+                    glActiveTexture(unit);break;
                 default: throw new IllegalArgumentException("Unknown graphics opcode");
             }
         }

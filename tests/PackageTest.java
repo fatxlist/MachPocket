@@ -85,8 +85,11 @@ public class PackageTest {
         try(FileOutputStream file=new FileOutputStream("build/atlas.bin")){atlas.writePayload(file.getChannel());}
         PackageFile relay=PackageFile.open(new File("build/runtime/Relay.ipa"));
         Files.write(Paths.get("build/relay.bin"),relay.payload());
-        for(String sample:new String[]{"Prism","PrismGL","Aurora","Tide"}){
+        for(String sample:new String[]{"Prism","PrismGL","Aurora","Tide","Drift"}){
             PackageFile app=PackageFile.open(new File("build/runtime/"+sample+".ipa"));
+            if(sample.equals("Drift") && (app.resource("Dusk.jpg")[0]!=(byte)0xff ||
+               app.resource("Balloon.png")[0]!=(byte)137 || app.resource("../Dusk.jpg")!=null))
+                throw new AssertionError("bundle resources");
             if(!Compatibility.inspect(app.program).contains(sample.equals("Prism")?"CoreMedia":"OpenGLES")) throw new AssertionError();
         }
         System.out.println("Package tests passed");

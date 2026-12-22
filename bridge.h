@@ -11,7 +11,8 @@ struct Object {
     Object *guest_isa;
     byte ivars[248];
     Object *raw_class;
-    int disabled,hidden;
+    int disabled,hidden,interaction_off,selected;
+    Object *selected_title;
     intptr_t tag;
     unsigned references;
     enum Kind kind;
@@ -81,6 +82,7 @@ static Object *make(enum Kind k){
     if(allocated>=4096){bridge_error=1;return NULL;}
     Object *o=&pool[allocated++];
     o->kind=k; o->references=1;
+    o->interaction_off=k==LABEL || k==IMAGE_VIEW;
     return o;
 }
 static Object *allocate_class(Object *parent,const char *name,uintptr_t extra){
@@ -212,6 +214,8 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
         return (uintptr_t)str;
     }
     if(k==BUTTON || k==VIEW || k==WINDOW || k==LABEL || k==IMAGE_VIEW){
+        if(IS("setUserInteractionEnabled:")){self->interaction_off=!a;return 0;}
+        if(IS("isUserInteractionEnabled")) return !self->interaction_off;
         if(IS("setHidden:")){self->hidden=!!a;return 0;}
         if(IS("isHidden")) return self->hidden;
         if(IS("setTag:")){self->tag=(intptr_t)a;return 0;}
@@ -225,10 +229,29 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
             return 0;
         }
     }
-    if(k==BUTTON && (IS("currentTitle") || (IS("titleForState:") && !a))) return (uintptr_t)self->value;
+    if(k==BUTTON){
+        if(IS("setSelected:")){self->selected=!!a;return 0;}
+        if(IS("isSelected")) return self->selected;
+        if(IS("setTitle:forState:") && b==4){self->selected_title=arg;return 0;}
+        if(IS("titleForState:") && a==4) return (uintptr_t)self->selected_title;
+        if(IS("currentTitle") && self->selected && self->selected_title) return (uintptr_t)self->selected_title;
+        if(IS("currentTitle") || (IS("titleForState:") && !a)) return (uintptr_t)self->value;
+    }
     if(k==BUTTON && IS("setEnabled:")){self->disabled=!a;return 0;}
     if(k==BUTTON && IS("isEnabled")) return !self->disabled;
     if(k==LABEL && IS("text")) return (uintptr_t)self->value;
+    if(k==STRING && arg && (IS("hasPrefix:") || IS("hasSuffix:") || IS("stringByAppendingString:"))){
+        const char *left=text_of(self),*right=text_of(arg);
+        size_t n=strlen(left),m=strlen(right);
+        if(IS("hasPrefix:")) return m<=n && !memcmp(left,right,m);
+        if(IS("hasSuffix:")) return m<=n && !memcmp(left+n-m,right,m);
+        if(n>=256 || m>=256-n){reject_method(k,sel);return 0;}
+        Object *joined=make(STRING);
+        if(!joined) return 0;
+        memcpy(joined->text,left,n);
+        memcpy(joined->text+n,right,m+1);
+        return (uintptr_t)joined;
+    }
     if(k==STRING && IS("UTF8String")) return (uintptr_t)text_of(self);
     if(k==STRING && IS("length")){
         unsigned n=0;
@@ -307,10 +330,10 @@ static const char *snapshot(void){
             line(hidden);
             continue;
         }
-        Object *v=o->value;
+        Object *v=o->kind==BUTTON && o->selected && o->selected_title?o->selected_title:o->value;
         if(o->kind==IMAGE_VIEW && v) v=v->value;
         char buf[288];
-        snprintf(buf,sizeof buf,"%c%02u %s",o->kind==BUTTON?(o->disabled?'D':'B'):o->kind==IMAGE_VIEW?'I':'L',i,text_of(v));
+        snprintf(buf,sizeof buf,"%c%02u %s",o->kind==BUTTON?((o->disabled || o->interaction_off)?'D':'B'):o->kind==IMAGE_VIEW?'I':'L',i,text_of(v));
         for(char *p=buf;*p;p++) if(*p=='\n' || *p=='\r') *p=' ';
         line(buf);
     }
@@ -319,7 +342,7 @@ static const char *snapshot(void){
 static const char *tap(unsigned index){
     if(!window || !content() || index>=content()->count) return "No such button.";
     Object *button=content()->items[index];
-    if(button && (button->disabled || button->hidden)) return snapshot();
+    if(button && (button->disabled || button->hidden || button->interaction_off)) return snapshot();
     if(button && button->kind==BUTTON && button->target && button->selector){
         Object *cls=button->target->isa;
         if(cls && cls->kind==CUSTOM){

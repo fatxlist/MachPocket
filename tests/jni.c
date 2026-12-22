@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 static void *mapped;
 struct array { int length; signed char data[600000]; };
-static struct array image,argument,reply;
+static struct array image,argument,reply,stage;
 static jsize size(JNIEnv *env,jarray arr){return ((struct array*)arr)->length;}
 static void *get(JNIEnv *env,jobject a){return mapped?mapped:((struct array*)a)->data;}
 static jlong capacity(JNIEnv *env,jobject a){return ((struct array*)a)->length;}
@@ -33,27 +33,36 @@ static void release(JNIEnv *e,jstring s,const char *ptr){}
 // bounded memory target standing in for Android's Binder/EGL endpoint.
 static jclass worker_class(JNIEnv *e,jobject o){return (jclass)&image;}
 static jmethodID method(JNIEnv *e,jclass c,const char *name,const char *sig){
-    if(!strcmp(name,"commands") && !strcmp(sig,"([BZ)I")) return (jmethodID)&reply;
+    if(!strcmp(name,"commands") && !strcmp(sig,"(IZ)J")) return (jmethodID)&reply;
     if(!strcmp(name,"pixels") && !strcmp(sig,"(IIIIII)[B")) return (jmethodID)&image;
     if(!strcmp(name,"initializingEgl") && !strcmp(sig,"(Z)V")) return (jmethodID)&argument;
     return NULL;
 }
 static int frames;
-static jint commands(JNIEnv *e,jobject o,jmethodID m,...){
+static jlong commands(JNIEnv *e,jobject o,jmethodID m,...){
     va_list args;
     va_start(args,m);
-    struct array *packet=(struct array*)va_arg(args,jbyteArray);
+    int bytes=va_arg(args,int);
     int present=va_arg(args,int);
     va_end(args);
-    assert(m==(jmethodID)&reply && packet->length>0 && packet->length<=98304);
+    assert(m==(jmethodID)&reply && bytes>0 && bytes<=98304);
     if(getenv("CAPTURE_FRAMES")){
         FILE *f=fopen("build/frames.bin",frames?"ab":"wb");
         assert(f && present);
-        fwrite(&packet->length,4,1,f);
-        fwrite(packet->data,1,packet->length,f);
+        fwrite(&bytes,4,1,f);
+        fwrite(stage.data+16,1,bytes,f);
         fclose(f);
     }
     frames+=present;
+    if(getenv("DRIFT_TEST")){
+        if(frames>=120) return 1|(1<<22);
+        if(frames>=20 && frames<70){
+            int d=(frames-20);
+            return 3LL|(140LL<<2)|(190LL<<12)|(1LL<<23)|((300LL+2*d)<<24)|((190LL+3*d)<<34);
+        }
+        if(frames>=70 && frames<100) return 3|(220<<2)|((190+frames-70)<<12);
+        return 1;
+    }
     if(getenv("TOUCH_TEST")){
         if(frames>=120) return 1|(1<<22);
         if(frames>20 && frames<100) return 3|(384<<2)|(128<<12);
@@ -83,7 +92,7 @@ static jobject pixels(JNIEnv *e,jobject o,jmethodID m,...){
 int main(int argc,char **argv){
     const struct JNINativeInterface_ table={
         .GetObjectClass=worker_class,.GetMethodID=method,.DeleteLocalRef=drop,
-        .CallIntMethod=commands,.CallObjectMethod=pixels,.CallVoidMethod=timer,
+        .CallLongMethod=commands,.CallObjectMethod=pixels,.CallVoidMethod=timer,
         .GetStringUTFChars=utf,.ReleaseStringUTFChars=release,
         .GetArrayLength=size,.GetDirectBufferAddress=get,.GetDirectBufferCapacity=capacity,
         .GetByteArrayRegion=readArg,.NewByteArray=create,.SetByteArrayRegion=writeOut
@@ -101,7 +110,8 @@ int main(int argc,char **argv){
        probe(&env,NULL,(jstring)"unknown",(jstring)"_missing")!=-1) return 3;
     void (*configure)(JNIEnv*,jclass,jint,jobject)=dlsym(lib,"Java_dev_machpocket_Worker_configure");
     if(!configure) return 5;
-    configure(&env,NULL,getenv("TEST_RELAY")?2:1,NULL);
+    stage.length=16+98304;
+    configure(&env,NULL,getenv("TEST_RELAY")?2:1,(jobject)&stage);
     struct stat st;
     if(!fstat(0,&st) && S_ISREG(st.st_mode) && st.st_size>0){
         image.length=st.st_size;
@@ -111,7 +121,7 @@ int main(int argc,char **argv){
     if(argc>1) argument.length=snprintf((char*)argument.data,sizeof argument.data,"%s",argv[1]);
     call(&env,NULL,(jbyteArray)&image,(jbyteArray)&argument,mapped!=NULL);
     fwrite(reply.data,1,reply.length,stdout);
-    if(getenv("CAPTURE_FRAMES")) assert(frames==(getenv("TOUCH_TEST")?120:72));
+    if(getenv("CAPTURE_FRAMES")) assert(frames==((getenv("TOUCH_TEST") || getenv("DRIFT_TEST"))?120:72));
     for(int i=2;i<argc;i++){
         image.length=1;argument.length=1;argument.data[0]=argv[i][0]-48;
         call(&env,NULL,NULL,(jbyteArray)&argument,JNI_FALSE);

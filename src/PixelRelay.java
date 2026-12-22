@@ -27,12 +27,26 @@ final class PixelRelay extends Binder {
     private int width,height;
     private final FrameClock clock=new FrameClock();
     private final Choreographer vsync=Choreographer.getInstance();
-    private volatile int input=1;
+    static final int TRACE_SIZE=16+98304;
+    private ByteBuffer slot;
+    private final byte[] snapshot=new byte[98304];
+    private long sharedBytes;
+    private volatile long input=1;
+    private volatile int pairEvents;
+    void attach(ByteBuffer mapping,PackageFile app){
+        slot=mapping;
+        stream.textureSource=new BundleImages(app);
+    }
     private volatile int touches,updates;
     private volatile float hz;
-    void touched(int x,int y,boolean down){
+    void touched(int x,int y,int x2,int y2,int count){
         if((input&STOP)!=0) return;
-        input=1|(down?2:0)|(x<<2)|(y<<12);
+        long value=1L|(count>0?2:0)|(x<<2)|(y<<12);
+        if(count==2){
+            value|=(1L<<23)|((long)x2<<24)|((long)y2<<34);
+            pairEvents++;
+        }
+        input=value;
         touches++;
     }
     void updated(){updates++;}
@@ -53,13 +67,18 @@ final class PixelRelay extends Binder {
     String summary(){
         synchronized(clock){if(clock.frames>0) publishTiming();}
         String snapshot=stats;
-        return snapshot.isEmpty()?"":snapshot+"\nTexture updates: "+updates+" · pointer events: "+touches;
+        return snapshot.isEmpty()?"":snapshot+"\nTexture updates: "+updates+" · pointer events: "+touches+
+            " · two-finger events: "+pairEvents+"\nShared commands: "+sharedBytes+" B · bundle textures: "+stream.images;
     }
     private int calls;
     private volatile boolean failed;
-    private boolean draw(byte[] packet,boolean present) throws Exception {
+    private boolean draw(int bytes,boolean present) throws Exception {
         if(!ready || window==null || failed) return false;
-        stream.run(packet,width,height);
+        // Guest memory is mutable. Decode only a private, bounded snapshot.
+        slot.position(16);
+        slot.get(snapshot,0,bytes);
+        stream.run(snapshot,bytes,width,height);
+        sharedBytes+=bytes;
         if(!present) return true;
         long tick=nextTick();
         if(!eglSwapBuffers(display,surface))
@@ -82,14 +101,15 @@ final class PixelRelay extends Binder {
     @Override protected synchronized boolean onTransact(int code,Parcel in,Parcel out,int flags){
         if(out==null || failed || thread.isShutdown() || ++calls>4096) return false;
         if(code==FIRST_CALL_TRANSACTION+1){
-            if(in.dataSize()<8 || in.dataSize()>98312) return false;
+            if(in.dataSize()!=8) return false;
             boolean present=in.readInt()!=0;
-            byte[] packet=in.createByteArray();
-            if(packet==null || packet.length%4!=0 || packet.length>98304) return false;
+            int bytes=in.readInt();
+            if(bytes<0 || bytes%4!=0 || bytes>snapshot.length) return false;
             try {
-                boolean ok=thread.submit(()->draw(packet,present)).get(3,TimeUnit.SECONDS);
+                boolean ok=thread.submit(()->draw(bytes,present)).get(3,TimeUnit.SECONDS);
                 if(ok && present) calls=0;
-                out.writeInt(ok?input:0);
+                long aspect=Math.min(65535,Math.round(4096f*width/Math.max(1,height)));
+                out.writeLong(ok?(input|(aspect<<44)):0);
                 return true;
             } catch(Exception e){
                 failed=true;
@@ -181,6 +201,7 @@ final class PixelRelay extends Binder {
         texture.cancel(false);
         // Never block the UI thread on a driver call.
         thread.execute(()->{
+            if(slot!=null){SharedMemory.unmap(slot);slot=null;}
             if(display==EGL_NO_DISPLAY) return;
             eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
             if(surface!=EGL_NO_SURFACE) eglDestroySurface(display,surface);

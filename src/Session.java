@@ -59,7 +59,8 @@ final class Session implements ServiceConnection {
     void open(PackageFile data,byte[] arg) {
         image=data; argument=arg;
         try {
-            trace=SharedMemory.create("progress",2);
+            trace=SharedMemory.create("progress",relay==null?2:PixelRelay.TRACE_SIZE);
+            if(relay!=null) relay.attach(trace.mapReadOnly(),data);
             stage=trace.mapReadOnly();
             bound=ui.bindIsolatedService(new Intent(ui,Worker.class),Context.BIND_AUTO_CREATE,
                 "job"+UUID.randomUUID().toString().replace("-",""),ui.getMainExecutor(),this);

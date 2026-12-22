@@ -263,6 +263,8 @@ JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls
     relay_mode=mode==2;
     if(stage && (*e)->GetDirectBufferCapacity(e,stage)>=2)
         progress_byte=(*e)->GetDirectBufferAddress(e,stage);
+    if(relay_mode && progress_byte && (*e)->GetDirectBufferCapacity(e,stage)>=16+98304)
+        commands=(uint32_t*)(progress_byte+16);
     gl_stage(1);
 }
 // Worker serializes transactions. These local JNI references are valid only
@@ -285,12 +287,10 @@ static int relay_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst)
 static int send_commands(const void *src,int size,int present){
     if(!pthread_equal(owner_thread,pthread_self())) return 0;
     JNIEnv *e=worker_env;
-    jbyteArray packet=(*e)->NewByteArray(e,size);
-    if(!packet) return 0;
-    (*e)->SetByteArrayRegion(e,packet,0,size,src);
-    int ok=(*e)->CallIntMethod(e,worker_instance,commands_method,packet,(jboolean)present);
-    if(present && ok) touch_state=(unsigned)ok;
-    (*e)->DeleteLocalRef(e,packet);
+    if(src!=commands || commands==local_commands || size<0 || size>98304) return 0;
+    jlong state=(*e)->CallLongMethod(e,worker_instance,commands_method,(jint)size,(jboolean)present);
+    if(present && state) touch_state=(uint64_t)state;
+    int ok=state!=0;
     return ok;
 }
 static void set_egl_timer(int active){
@@ -312,7 +312,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
         if(relay_mode){
             pixels_method=(*e)->GetMethodID(e,cls,"pixels","(IIIIII)[B");
             if(!pixels_method) return NULL;
-            commands_method=(*e)->GetMethodID(e,cls,"commands","([BZ)I");
+            commands_method=(*e)->GetMethodID(e,cls,"commands","(IZ)J");
             if(!commands_method) return NULL;
             owner_thread=pthread_self();
             pixel_call=relay_pixels;

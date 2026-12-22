@@ -68,6 +68,17 @@ int main(void){
     assert(message(button,"isHidden",0,0,0) && strstr(snapshot(),"H00 "));
     assert(strstr(tap(0),"H00 ") && !bridge_error);
     puts("UIView tags, visibility and button titles passed");
+    message(button,"setUserInteractionEnabled:",0,0,0);
+    assert(!message(button,"isUserInteractionEnabled",0,0,0));
+    Object *suffix=make(STRING);
+    strcpy(title->text,"Dusk");strcpy(suffix->text,".jpg");
+    Object *name=(Object*)message(title,"stringByAppendingString:",(uintptr_t)suffix,0,0);
+    assert(!strcmp(name->text,"Dusk.jpg") && message(name,"hasPrefix:",(uintptr_t)title,0,0));
+    assert(message(name,"hasSuffix:",(uintptr_t)suffix,0,0));
+    message(button,"setTitle:forState:",(uintptr_t)name,4,0);
+    message(button,"setSelected:",1,0,0);
+    assert(message(button,"currentTitle",0,0,0)==(uintptr_t)name && !bridge_error);
+    puts("Selection, interaction and NSString composition passed");
     Object foreign={0};
     assert(error_hold(&foreign)==NULL && bridge_error && !foreign.references);
     assert(!js_utf8("\xc0\x80") && !js_utf8("\xed\xa0\x80") && !js_utf8("\xf0\x9f"));

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Little-endian GLES command stream. Handles are session-local. Only data
-// is copied across Binder, never guest addresses. See FrameStream.java.
+// Little-endian GLES commands in a single shared slot. A synchronous
+// Binder reply releases the slot. The decoder takes a private snapshot.
 static int (*frame_call)(const void *,int,int);
 static int frame_mode,queued,handles;
-static uint32_t commands[24576];
+static uint32_t local_commands[24576],*commands=local_commands;
 static int submit_frame(int present){
     if(!queued && !present) return 1;
     int ok=frame_call && frame_call(commands,queued*4,present);
@@ -105,9 +105,17 @@ static void draw_elements(unsigned mode,int count,unsigned type,const void *ptr)
     if(mode!=4 || type!=0x1403 || (uintptr_t)ptr>65535){soft_error(0x501);return;}
     EMIT(25,count,(uintptr_t)ptr);
 }
+static void active_unit(unsigned unit){EMIT(27,unit);}
+static void bundle_texture(const char *name){
+    int n=0;
+    if(name) while(n<=255 && name[n]) n++;
+    if(n<1 || n>255 || !frame_call){soft_error(0x501);return;}
+    blob_words(26,0,name,n);
+}
 #undef EMIT
 static uintptr_t frame_symbol(const char *s){
 #define FRAME(name,fn) if(!strcmp(s,"_gl" #name)) return (uintptr_t)fn
+    FRAME(ActiveTexture,active_unit);
     FRAME(GenBuffers,gen_buffers);
     FRAME(BindBuffer,bind_buffer);
     FRAME(BufferData,buffer_data);

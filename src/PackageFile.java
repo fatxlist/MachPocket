@@ -318,7 +318,7 @@ final class PackageFile {
     byte[] resource(String name) throws IOException {
         if(prefix.isEmpty() || !simple(name)) return null;
         try(ZipFile z=new ZipFile(file)){
-            for(String suffix:new String[]{"","@3x.png","@2x.png",".png",".jpg"}){
+            for(String suffix:new String[]{"","@3x.png","@2x.png",".png",".jpg",".jpeg"}){
                 ZipEntry entry=z.getEntry(prefix+name+suffix);
                 if(entry!=null && !entry.isDirectory()) return read(z.getInputStream(entry),4*1024*1024);
             }

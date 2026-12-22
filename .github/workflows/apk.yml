@@ -33,7 +33,7 @@ jobs:
           python3 tests/runner.py qemu-aarch64 build/check
           aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c build/deps/*.o -ldl -o build/bridge_runtime
           qemu-aarch64 build/bridge_runtime
-      - name: Replay ARM64 Aurora batches on Mesa
+      - name: Replay ARM64 graphics and gestures on Mesa
         run: |
           includes=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux")
           aarch64-linux-gnu-gcc -shared -fPIC -O2 "${includes[@]}" runner.c build/deps/*.o -ldl -o build/extracted.so
@@ -42,6 +42,8 @@ jobs:
           bash tests/mesa/replay.sh
           qemu-aarch64 -L /usr/aarch64-linux-gnu -E TOUCH_TEST=1 -E TEST_RELAY=1 -E CAPTURE_FRAMES=1 build/jni < build/runtime/Tide | grep 'main → 110'
           TOUCH_TEST=1 bash tests/mesa/replay.sh
+          qemu-aarch64 -L /usr/aarch64-linux-gnu -E DRIFT_TEST=1 -E TEST_RELAY=1 -E CAPTURE_FRAMES=1 build/jni < build/runtime/Drift | grep 'main → 120'
+          DRIFT_TEST=1 bash tests/mesa/replay.sh
       - uses: actions/upload-artifact@v7
         with:
           name: MachPocket-arm64
@@ -54,6 +56,7 @@ jobs:
             build/runtime/PrismGL.ipa
             build/runtime/Aurora.ipa
             build/runtime/Tide.ipa
+            build/runtime/Drift.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa
