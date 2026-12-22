@@ -5,11 +5,27 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.10.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.11.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/b5226b2b36cc163708e3bbab0565560147f848b2/v0.10.0/MachPocket-0.10.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/b5226b2b36cc163708e3bbab0565560147f848b2/v0.10.0/MachPocket-0.10.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/7bea8d49e47cd0e6e04658b8d83ccfe17fd6b4d5/v0.11.0/MachPocket-0.11.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/7bea8d49e47cd0e6e04658b8d83ccfe17fd6b4d5/v0.11.0/MachPocket-0.11.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+
+## Tide · interactive graphics
+
+[Download Tide.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/7bea8d49e47cd0e6e04658b8d83ccfe17fd6b4d5/v0.11.0/Tide.ipa) · [ARM64 source](tests/Tide.c) · [Frame clock](src/FrameClock.java)
+
+1. Enable **Android EGL relay**. Open Tide.ipa and choose **Run**.
+2. Drag the jellyfish across the water. Its color and halo change while you hold it. Release it to let it drift.
+3. Choose **Stop animation** to end the session. Expect `main → 110`. Use **Save report** to export timing and input counts.
+
+<img src="docs/tide.png" alt="Mesa replay before and during a simulated touch" width="660">
+
+The test uploads an indexed quad with float vertex attributes and unsigned 16-bit indices. The worker samples the latest single-pointer position from each graphics reply. The MachPocket extension `int MPPollTouch(int *x, int *y)` returns 1 while held, 0 when released and -1 on stop. Coordinates are in the range 0–511 with the origin at top left. The extension is specific to this runtime. It does not implement the iOS touch event system.
+
+The window relay waits for Android Choreographer before each swap. The report separates display refresh rate, successful swaps per second, TextureView update callbacks and the estimated number of missed refresh intervals. Timing uses consecutive frame callback timestamps. The estimate excludes refresh-rate transitions and cannot measure physical display scanout. Texture update counts can lag the last swap.
+
+Tide runs until stopped or interrupted. Successful window swaps renew the worker's four-second watchdog. Switching away from MachPocket requests a stop. A guest that ignores the request is disconnected after a short grace period.
 
 ## Aurora · on-screen graphics
 
@@ -19,9 +35,9 @@ Enable **Android EGL relay** before opening Aurora.ipa. Choose **Run** and look 
 
 <img src="docs/aurora.png" alt="Mesa replay of the Aurora sunset triangle" width="320">
 
-The image comes from a 512 × 512 Mesa replay. The guest supplies vertex and fragment shaders, generates a 128 × 128 RGBA8 texture and sends 311 commands in 72 batches. Each `glFlush` presents the window surface to a TextureView. FPS, mean and maximum frame intervals measure time between completed EGL swaps. The measurements include IPC and scheduling and do not isolate GPU time.
+The image comes from a 512 × 512 Mesa replay. The guest supplies vertex and fragment shaders, generates a 128 × 128 RGBA8 texture and sends 311 commands in 72 batches. Each `glFlush` presents the window surface to a TextureView. The 0.10.0 test on a Pixel 10 completed with code 100. Its swap rate measured submission throughput. See Tide above for the new timing metrics.
 
-The experimental window mode supports selected GLES 3 calls, a 512 × 512 logical viewport, GL_TRIANGLES with shader-generated vertices, single-string GLSL sources up to 8 KiB, scalar uniforms and RGBA8 textures up to 128 × 128. It uses session-local handles and deferred errors. Window mode and the pixel readback test are separate. Guest shaders run on the Android graphics driver. Use only trusted samples. Android device validation is pending.
+The experimental window mode supports selected GLES 3 calls, a 512 × 512 logical viewport, GL_TRIANGLES with shader-generated vertices or float vertex buffers and unsigned 16-bit indices, single-string GLSL sources up to 8 KiB, scalar uniforms and RGBA8 textures up to 128 × 128. It uses session-local handles and deferred errors. Window mode and the pixel readback test are separate. Guest shaders run on the Android graphics driver. Use only trusted samples. Device testing of Tide is pending.
 
 ## Prism checks
 
@@ -125,7 +141,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.10.0 |
+| Feature | Support in 0.11.0 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
@@ -137,6 +153,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 | Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
 | C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |
 | [CoreMedia and Swift overlays](media.h) | Numeric times, contiguous buffers, static Date intervals and synchronous task storage |
+| View state | UIView-style tags, direct child lookup, hidden rows and UIButton title queries |
 | [OpenGL ES](gles.h) | Offscreen EGL and a window relay for selected shader, texture and triangle commands |
 | Swift ABI | `swift_slowAlloc` and `swift_slowDealloc` up to 16 MiB per allocation, thread-safe `swift_once`, OS version query. `swift_retain`, `swift_release`, `swift_errorRetain`, and `swift_errorRelease` only for `nil` and MachPocket objects |
 | Parallel work | Synchronous dispatch_apply_f with automatic queue and up to two threads for independent computation. Keep UI, SQLite and shared runtime objects on the main guest thread |
@@ -153,7 +170,7 @@ Preflight inspection reads headers and dependencies. Passing inspection does not
 ## How it works
 
 - [PackageFile](src/PackageFile.java) reads the package without extracting arbitrary paths to disk. [Compatibility](src/Compatibility.java) checks architecture, encryption, entry point, and dependencies.
-- [Session](src/Session.java) passes the image via shared memory or a temporary file to an [isolated worker](src/Worker.java). Each call has a 4-second execution limit. The initial EGL driver setup gets a separate 15-second interval.
+- [Session](src/Session.java) passes the image via shared memory or a temporary file to an [isolated worker](src/Worker.java). Calls have a four-second watchdog, renewed by successful window swaps. The initial EGL driver setup gets a separate 15-second interval.
 - [Runner](runner.c) maps segments into memory, processes supported chained fixups, and calls `main`. Image base address is `0x100000000`, segment alignment is 16 KiB, and image limit is 64 MiB.
 - [Objective-C bridge](bridge.h) translates supported messages into a window snapshot. Android renders the views and sends back the tapped button index. The Mach-O handler updates state, and Android redraws the window. Objects live until the session closes.
 

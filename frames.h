@@ -85,9 +85,35 @@ static void frame_clear(unsigned mask){EMIT(18,mask);}
 static void frame_draw(unsigned mode,int first,int count){EMIT(19,mode,first,count);}
 static void frame_flush(void){submit_frame(1);}
 static unsigned frame_error(void){submit_frame(0);return soft_get();}
+static void gen_buffers(int count,unsigned *names){
+    if(!names || count<0 || count>16){soft_error(0x501);return;}
+    for(int i=0;i<count;i++){names[i]=new_id();EMIT(20,names[i]);}
+}
+static void bind_buffer(unsigned target,unsigned id){EMIT(21,target,id);}
+static void buffer_data(unsigned target,intptr_t n,const void *data,unsigned usage){
+    if(n<=0 || n>65536 || !data || (usage!=0x88e4 && usage!=0x88e8)){
+        soft_error(0x501);return;
+    }
+    blob_words(22,target,data,(int)n);
+}
+static void attrib_pointer(unsigned index,int count,unsigned type,unsigned char norm,int stride,const void *ptr){
+    if(type!=0x1406 || norm || (uintptr_t)ptr>65535){soft_error(0x501);return;}
+    EMIT(23,index,count,stride,(uintptr_t)ptr);
+}
+static void enable_array(unsigned index){EMIT(24,index);}
+static void draw_elements(unsigned mode,int count,unsigned type,const void *ptr){
+    if(mode!=4 || type!=0x1403 || (uintptr_t)ptr>65535){soft_error(0x501);return;}
+    EMIT(25,count,(uintptr_t)ptr);
+}
 #undef EMIT
 static uintptr_t frame_symbol(const char *s){
 #define FRAME(name,fn) if(!strcmp(s,"_gl" #name)) return (uintptr_t)fn
+    FRAME(GenBuffers,gen_buffers);
+    FRAME(BindBuffer,bind_buffer);
+    FRAME(BufferData,buffer_data);
+    FRAME(VertexAttribPointer,attrib_pointer);
+    FRAME(EnableVertexAttribArray,enable_array);
+    FRAME(DrawElements,draw_elements);
     FRAME(CreateShader,make_shader);
     FRAME(ShaderSource,shader_text);
     FRAME(CompileShader,compile_one);

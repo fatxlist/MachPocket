@@ -57,6 +57,17 @@ int main(void){
     assert(error_hold(value)==value && value->references==2);
     error_drop(value);
     assert(!bridge_error && value->references==1);
+    Object *button=make(BUTTON),*title=make(STRING);
+    window=make(WINDOW);
+    message(window,"addSubview:",(uintptr_t)button,0,0);
+    message(button,"setTag:",37,0,0);
+    assert(message(window,"viewWithTag:",37,0,0)==(uintptr_t)button);
+    message(button,"setTitle:forState:",(uintptr_t)title,0,0);
+    assert(message(button,"currentTitle",0,0,0)==(uintptr_t)title);
+    message(button,"setHidden:",1,0,0);
+    assert(message(button,"isHidden",0,0,0) && strstr(snapshot(),"H00 "));
+    assert(strstr(tap(0),"H00 ") && !bridge_error);
+    puts("UIView tags, visibility and button titles passed");
     Object foreign={0};
     assert(error_hold(&foreign)==NULL && bridge_error && !foreign.references);
     assert(!js_utf8("\xc0\x80") && !js_utf8("\xed\xa0\x80") && !js_utf8("\xf0\x9f"));

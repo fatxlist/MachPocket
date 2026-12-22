@@ -10,6 +10,7 @@ import static android.opengl.GLES20.*;
 
 import android.graphics.SurfaceTexture;
 import android.view.Surface;
+import android.view.Choreographer;
 import java.util.Locale;
 
 // Per-session endpoint. Pixel and window commands use separate surfaces.
@@ -23,36 +24,57 @@ final class PixelRelay extends Binder {
     private final CompletableFuture<SurfaceTexture> texture=new CompletableFuture<>();
     private final FrameStream stream=new FrameStream();
     private Surface window;
-    private int width,height,frames;
-    private long first,last,worst;
+    private int width,height;
+    private final FrameClock clock=new FrameClock();
+    private final Choreographer vsync=Choreographer.getInstance();
+    private volatile int input=1;
+    private volatile int touches,updates;
+    private volatile float hz;
+    void touched(int x,int y,boolean down){
+        if((input&STOP)!=0) return;
+        input=1|(down?2:0)|(x<<2)|(y<<12);
+        touches++;
+    }
+    void updated(){updates++;}
+    private static final int STOP=1<<22;
+    void requestStop(){input|=STOP;}
+    private long nextTick() throws Exception {
+        CompletableFuture<Long> tick=new CompletableFuture<>();
+        vsync.postFrameCallback(time->{
+            android.view.Display d=ui.getWindow().getDecorView().getDisplay();
+            hz=d==null?0:d.getRefreshRate();
+            tick.complete(time);
+        });
+        return tick.get(2,TimeUnit.SECONDS);
+    }
     private volatile String stats="";
     PixelRelay(Main ui){this.ui=ui;}
     void available(SurfaceTexture t){if(t!=null) texture.complete(t);}
     String summary(){
+        synchronized(clock){if(clock.frames>0) publishTiming();}
         String snapshot=stats;
-        if(!snapshot.isEmpty()) ui.timing(this,snapshot.substring(1).split("\n")[0]);
-        return snapshot;
+        return snapshot.isEmpty()?"":snapshot+"\nTexture updates: "+updates+" · pointer events: "+touches;
     }
     private int calls;
     private volatile boolean failed;
-    private boolean draw(byte[] packet,boolean present){
+    private boolean draw(byte[] packet,boolean present) throws Exception {
         if(!ready || window==null || failed) return false;
         stream.run(packet,width,height);
         if(!present) return true;
+        long tick=nextTick();
         if(!eglSwapBuffers(display,surface))
             throw new IllegalStateException("eglSwapBuffers 0x"+Integer.toHexString(eglGetError()));
-        long now=System.nanoTime();
-        if(frames++==0) first=now;
-        else worst=Math.max(worst,now-last);
-        last=now;
-        if(frames>1 && last>first){
-            double ms=(last-first)/1e6/(frames-1);
-            String timing=String.format(Locale.US,"%d frames · %.1f FPS · %.2f ms",frames,1000/ms,ms);
-            stats="\n"+timing+String.format(Locale.US," · max %.2f ms\n%d commands · %d batches",
-                    worst/1e6,stream.commands,stream.batches);
-            if(frames==2 || frames%10==0) ui.runOnUiThread(()->ui.timing(this,timing));
-        } else stats="\n1 frame";
+        synchronized(clock){clock.record(tick,System.nanoTime(),hz);}
+        if(clock.frames==1 || clock.frames%10==0) publishTiming();
         return true;
+    }
+    private void publishTiming(){
+        String timing=String.format(Locale.US,"%d frames · %.2f ms · ~%d missed ticks",
+                clock.frames,clock.tickMs(),clock.missed);
+        stats="\n"+timing+String.format(Locale.US,
+                "\nDisplay %.1f Hz · %.1f swaps/s · max tick gap %.2f ms\n%d commands · %d batches",
+                hz,clock.swapsPerSecond(),clock.worst/1e6,stream.commands,stream.batches);
+        ui.runOnUiThread(()->ui.timing(this,timing));
     }
     volatile String status="waiting";
     private static final int SIZE=64;
@@ -66,7 +88,8 @@ final class PixelRelay extends Binder {
             if(packet==null || packet.length%4!=0 || packet.length>98304) return false;
             try {
                 boolean ok=thread.submit(()->draw(packet,present)).get(3,TimeUnit.SECONDS);
-                out.writeInt(ok?1:0);
+                if(ok && present) calls=0;
+                out.writeInt(ok?input:0);
                 return true;
             } catch(Exception e){
                 failed=true;

@@ -11,7 +11,8 @@ struct Object {
     Object *guest_isa;
     byte ivars[248];
     Object *raw_class;
-    int disabled;
+    int disabled,hidden;
+    intptr_t tag;
     unsigned references;
     enum Kind kind;
     int is_class;
@@ -210,6 +211,21 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
         if(str) memcpy(str->text,self->text,sizeof str->text);
         return (uintptr_t)str;
     }
+    if(k==BUTTON || k==VIEW || k==WINDOW || k==LABEL || k==IMAGE_VIEW){
+        if(IS("setHidden:")){self->hidden=!!a;return 0;}
+        if(IS("isHidden")) return self->hidden;
+        if(IS("setTag:")){self->tag=(intptr_t)a;return 0;}
+        if(IS("tag")) return (uintptr_t)self->tag;
+        if(IS("viewWithTag:")){
+            if(self->tag==(intptr_t)a) return (uintptr_t)self;
+            for(unsigned i=0;i<self->count;i++){
+                Object *child=self->items[i];
+                if(owned(child) && child->tag==(intptr_t)a) return (uintptr_t)child;
+            }
+            return 0;
+        }
+    }
+    if(k==BUTTON && (IS("currentTitle") || (IS("titleForState:") && !a))) return (uintptr_t)self->value;
     if(k==BUTTON && IS("setEnabled:")){self->disabled=!a;return 0;}
     if(k==BUTTON && IS("isEnabled")) return !self->disabled;
     if(k==LABEL && IS("text")) return (uintptr_t)self->value;
@@ -285,6 +301,12 @@ static const char *snapshot(void){
     for(unsigned i=0;i<content()->count;i++){
         Object *o=content()->items[i];
         if(!o) return "Empty window element.";
+        if(o->hidden){
+            char hidden[16];
+            snprintf(hidden,sizeof hidden,"H%02u ",i);
+            line(hidden);
+            continue;
+        }
         Object *v=o->value;
         if(o->kind==IMAGE_VIEW && v) v=v->value;
         char buf[288];
@@ -297,7 +319,7 @@ static const char *snapshot(void){
 static const char *tap(unsigned index){
     if(!window || !content() || index>=content()->count) return "No such button.";
     Object *button=content()->items[index];
-    if(button && button->disabled) return snapshot();
+    if(button && (button->disabled || button->hidden)) return snapshot();
     if(button && button->kind==BUTTON && button->target && button->selector){
         Object *cls=button->target->isa;
         if(cls && cls->kind==CUSTOM){

@@ -8,7 +8,7 @@ final class Scene {
         if(rows.length>17 || rows.length<2) return null;
         for(int i=1;i<rows.length;i++){
             String row=rows[i];
-            if(row.length()<4 || !row.substring(0,4).matches("[LIBD][0-9]{2} ") ||
+            if(row.length()<4 || !row.substring(0,4).matches("[LIBDH][0-9]{2} ") ||
                 Integer.parseInt(row.substring(1,3))!=i-1) return null;
         }
         return rows;

@@ -40,6 +40,8 @@ jobs:
           aarch64-linux-gnu-gcc "${includes[@]}" tests/jni.c -ldl -o build/jni
           qemu-aarch64 -L /usr/aarch64-linux-gnu -E TEST_RELAY=1 -E CAPTURE_FRAMES=1 build/jni < build/runtime/Aurora | grep 'main → 100'
           bash tests/mesa/replay.sh
+          qemu-aarch64 -L /usr/aarch64-linux-gnu -E TOUCH_TEST=1 -E TEST_RELAY=1 -E CAPTURE_FRAMES=1 build/jni < build/runtime/Tide | grep 'main → 110'
+          TOUCH_TEST=1 bash tests/mesa/replay.sh
       - uses: actions/upload-artifact@v7
         with:
           name: MachPocket-arm64
@@ -51,6 +53,7 @@ jobs:
             build/runtime/Prism.ipa
             build/runtime/PrismGL.ipa
             build/runtime/Aurora.ipa
+            build/runtime/Tide.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa

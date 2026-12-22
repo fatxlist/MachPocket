@@ -7,20 +7,41 @@ import android.opengl.GLES30;
 
 public class Replay {
     public static void main(String[] args) throws Exception {
+        FrameClock clock=new FrameClock();
+        clock.record(0,100,60);
+        clock.record(16666667,16666767,60);
+        clock.record(50000000,50000100,60);
+        if(clock.missed!=1 || clock.tickMs()!=25 || clock.swapsPerSecond()!=40) throw new AssertionError();
+        clock.record(83333333,83333433,120);
+        if(clock.missed!=1) throw new AssertionError("rate change");
+        for(int i=1;i<=20000;i++) clock.record(83333333L+8333333L*i,83333433L+8333333L*i,120);
+        if(clock.missed!=1 || clock.frames!=20004) throw new AssertionError("long run");
+        boolean tide=System.getenv("TOUCH_TEST")!=null;
         GLES30.init();
         FrameStream stream=new FrameStream();
         ByteBuffer data=ByteBuffer.wrap(Files.readAllBytes(Paths.get("build/frames.bin"))).order(ByteOrder.LITTLE_ENDIAN);
         int start=0,mid=0;
+        byte[] last=null;
         while(data.hasRemaining()){
             byte[] batch=new byte[data.getInt()];
             data.get(batch);
             stream.run(batch,64,64);
+            last=batch;
             int hash=GLES30.pixels();
             if(stream.batches==1) start=hash;
-            if(stream.batches==18) mid=hash;
+            if(stream.batches==(tide?45:18)) mid=hash;
         }
-        if(stream.batches!=72 || start==mid) throw new AssertionError();
+        if(stream.batches!=(tide?120:72) || start==mid) throw new AssertionError();
         System.out.println(stream.commands+" commands, "+stream.batches+" batches, moving frames passed");
+        if(tide){
+            for(int i=0;i<5000;i++) stream.run(last,64,64);
+            GLES30.pixels();
+            System.out.println("5120 indexed frames passed");
+            ByteBuffer bad=ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+            bad.putInt(25).putInt(9).putInt(0);
+            try {stream.run(bad.array(),64,64);throw new AssertionError("index bounds");}
+            catch(IllegalArgumentException expected){}
+        }
         for(byte[] malformed:new byte[][]{{21,0,0,0},{1,0,0,0},{7,0,0,0,-1,-1,-1,-1}}){
             try {stream.run(malformed,64,64);throw new AssertionError();}
             catch(IllegalArgumentException | BufferUnderflowException expected){}

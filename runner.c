@@ -269,7 +269,7 @@ JNIEXPORT void JNICALL Java_dev_machpocket_Worker_configure(JNIEnv *e,jclass cls
 // on the calling thread during run(), never during a subsequent tap.
 static JNIEnv *worker_env;
 static jobject worker_instance;
-static jmethodID timer_method,pixels_method;
+static jmethodID timer_method,pixels_method,commands_method;
 static pthread_t owner_thread;
 static int relay_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst){
     if(!pthread_equal(owner_thread,pthread_self())) return 0;
@@ -285,15 +285,11 @@ static int relay_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst)
 static int send_commands(const void *src,int size,int present){
     if(!pthread_equal(owner_thread,pthread_self())) return 0;
     JNIEnv *e=worker_env;
-    jclass cls=(*e)->GetObjectClass(e,worker_instance);
-    if(!cls) return 0;
-    jmethodID method=(*e)->GetMethodID(e,cls,"commands","([BZ)Z");
-    (*e)->DeleteLocalRef(e,cls);
-    if(!method) return 0;
     jbyteArray packet=(*e)->NewByteArray(e,size);
     if(!packet) return 0;
     (*e)->SetByteArrayRegion(e,packet,0,size,src);
-    int ok=(*e)->CallBooleanMethod(e,worker_instance,method,packet,(jboolean)present);
+    int ok=(*e)->CallIntMethod(e,worker_instance,commands_method,packet,(jboolean)present);
+    if(present && ok) touch_state=(unsigned)ok;
     (*e)->DeleteLocalRef(e,packet);
     return ok;
 }
@@ -316,6 +312,8 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
         if(relay_mode){
             pixels_method=(*e)->GetMethodID(e,cls,"pixels","(IIIIII)[B");
             if(!pixels_method) return NULL;
+            commands_method=(*e)->GetMethodID(e,cls,"commands","([BZ)I");
+            if(!commands_method) return NULL;
             owner_thread=pthread_self();
             pixel_call=relay_pixels;
             frame_call=send_commands;

@@ -20,6 +20,7 @@ public class PackageTest {
             try { Compatibility.inspect(b); throw new AssertionError(); }
             catch(IOException expected) {}
         }
+        if(Scene.parse("MPUI1\nH00 \nB01 Show\n")==null) throw new AssertionError();
         if(Scene.parse("MPUI1\nI00 heart.fill\nL01 Pulse   /   000\nB02 One more\nB03 Reset\n")==null ||
            Scene.parse("MPUI1\nB09 test\n")!=null || Scene.parse("console")!=null) throw new AssertionError();
         PackageFile linked=PackageFile.open(new File("build/assets/Linked.ipa"));
@@ -84,7 +85,7 @@ public class PackageTest {
         try(FileOutputStream file=new FileOutputStream("build/atlas.bin")){atlas.writePayload(file.getChannel());}
         PackageFile relay=PackageFile.open(new File("build/runtime/Relay.ipa"));
         Files.write(Paths.get("build/relay.bin"),relay.payload());
-        for(String sample:new String[]{"Prism","PrismGL"}){
+        for(String sample:new String[]{"Prism","PrismGL","Aurora","Tide"}){
             PackageFile app=PackageFile.open(new File("build/runtime/"+sample+".ipa"));
             if(!Compatibility.inspect(app.program).contains(sample.equals("Prism")?"CoreMedia":"OpenGLES")) throw new AssertionError();
         }

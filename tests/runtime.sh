@@ -240,3 +240,14 @@ import zipfile
 with zipfile.ZipFile("Aurora.ipa","w",zipfile.ZIP_DEFLATED) as z:
     z.write("Aurora","Payload/Aurora.app/Aurora")
 PY
+
+stub tide /System/Library/Frameworks/OpenGLES.framework/OpenGLES '_glCreateShader, _glShaderSource, _glCompileShader, _glCreateProgram, _glAttachShader, _glLinkProgram, _glUseProgram, _glGenBuffers, _glBindBuffer, _glBufferData, _glVertexAttribPointer, _glEnableVertexAttribArray, _glDrawElements, _glGetUniformLocation, _glUniform1f, _glViewport, _glFlush, _glGetError'
+stub touch /System/Library/Frameworks/UIKit.framework/UIKit _MPPollTouch
+stub tick /System/Library/Frameworks/QuartzCore.framework/QuartzCore _CACurrentMediaTime
+compile ../../tests/Tide.c -o tide.o
+link -o Tide tide.o tide.tbd touch.tbd tick.tbd -lSystem
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile("Tide.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Tide","Payload/Tide.app/Tide")
+PY

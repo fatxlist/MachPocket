@@ -21,6 +21,7 @@ public final class Main extends Activity {
     private CheckBox cpuGL,relayGL;
     private TextureView screen;
     private TextView metrics;
+    private Button stopFrames;
     private Session active;
     private ScrollView root;
     private LinearLayout stage, library;
@@ -44,7 +45,7 @@ public final class Main extends Activity {
         cancel.setVisibility(View.GONE);
     }
     private PackageFile current;
-    private String report="MachPocket 0.10.0";
+    private String report="MachPocket 0.11.0";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -70,7 +71,7 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.10.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.11.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("iOS ARM64 executables on Android. System API support is limited.",16,muted,6);
         pick=action("Pick IPA or Mach-O",mint,ink);
@@ -79,7 +80,7 @@ public final class Main extends Activity {
         cpuGL.setTextColor(muted);
         cpuGL.setButtonTintList(android.content.res.ColorStateList.valueOf(mint));
         relayGL=new CheckBox(this);
-        relayGL.setText("Android EGL relay · graphics and frame timing");
+        relayGL.setText("Android EGL relay · interactive graphics");
         relayGL.setTextColor(muted);
         relayGL.setButtonTintList(android.content.res.ColorStateList.valueOf(mint));
         add(relayGL,6);
@@ -126,6 +127,9 @@ public final class Main extends Activity {
         body.addView(screen,new LinearLayout.LayoutParams(-1,dp(300)));
         metrics=label("",14,mint,8);
         metrics.setVisibility(View.GONE);
+        stopFrames=action("Stop animation",0xff233449,white);
+        stopFrames.setVisibility(View.GONE);
+        stopFrames.setOnClickListener(v->{if(active!=null) active.stopFrames();});
         output=label("Program output will appear here.",13,white,10);
         output.setTypeface(Typeface.MONOSPACE); output.setTextIsSelectable(true);
         output.setBackground(shape(0xff152130)); output.setPadding(dp(14),dp(16),dp(14),dp(16));
@@ -133,7 +137,7 @@ public final class Main extends Activity {
         export=action("Save report",0xff233449,white);
         export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MachPocket-report.txt"),2));
-        label("Up to 64 MiB per ARM64 slice. IPA import needs free space for the copy plus 128 MiB. Trusted builds only. 4 seconds per call, plus up to 15 seconds for EGL startup.",14,muted,16);
+        label("Up to 64 MiB per ARM64 slice. IPA import needs free space for the copy plus 128 MiB. Trusted builds only. 4 seconds without frame progress, plus up to 15 seconds for EGL startup.",14,muted,16);
         label("Hello World © 2018–2022 Mike Donaghy · MIT",13,muted,14).setOnClickListener(v->{
             try {
                 String license=new String(PackageFile.read(getAssets().open("HELLO-LICENSE.txt"),8192),StandardCharsets.UTF_8);
@@ -210,7 +214,7 @@ public final class Main extends Activity {
         screen.setVisibility(View.GONE);
         metrics.setVisibility(View.GONE);
         closeSession(); busy(true); output.setText("Reading file…");
-        report="MachPocket 0.10.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.11.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
@@ -304,22 +308,35 @@ public final class Main extends Activity {
         screen.setLayoutParams(new LinearLayout.LayoutParams(-1,side));
         screen.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
             public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){relay.available(t);}
-            public void onSurfaceTextureUpdated(SurfaceTexture t){}
+            public void onSurfaceTextureUpdated(SurfaceTexture t){relay.updated();}
             public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
             public boolean onSurfaceTextureDestroyed(SurfaceTexture t){return true;}
         });
+        screen.setOnTouchListener((v,e)->{
+            int action=e.getActionMasked();
+            boolean down=action!=MotionEvent.ACTION_UP && action!=MotionEvent.ACTION_CANCEL;
+            v.getParent().requestDisallowInterceptTouchEvent(down);
+            int x=Math.max(0,Math.min(511,(int)(512*e.getX()/Math.max(1,v.getWidth()))));
+            int y=Math.max(0,Math.min(511,(int)(512*e.getY()/Math.max(1,v.getHeight()))));
+            relay.touched(x,y,down);
+            if(action==MotionEvent.ACTION_UP) v.performClick();
+            return true;
+        });
+        stopFrames.setVisibility(View.VISIBLE);
         screen.setVisibility(View.VISIBLE);
         metrics.setVisibility(View.VISIBLE);
-        metrics.setText("Waiting for frames…");
+        metrics.setText("Waiting for display sync…");
         if(screen.isAvailable()) relay.available(screen.getSurfaceTexture());
         root.post(()->root.scrollTo(0,status.getTop()));
     }
     void timing(PixelRelay relay,String text){
-        if(active!=null && active.owns(relay)) metrics.setText(text);
+        if(active!=null && active.owns(relay)){metrics.setText(text);active.heartbeat();}
     }
     void result(String text) {
         if(isDestroyed()) return;
         busy(false);
+        stopFrames.setVisibility(View.GONE);
+        screen.setOnTouchListener(null);
         if(active!=null && text.startsWith("MPUI1\n")){
             if(render(text)) return;
             text="Unsupported scene or missing image resource.";
@@ -372,6 +389,7 @@ public final class Main extends Activity {
         stage.removeAllViews();
         for(int i=1;i<rows.length;i++){
             String row=rows[i];
+            if(row.charAt(0)=='H') continue;
             String value=row.substring(4);
             final int index=Integer.parseInt(row.substring(1,3));
             TextView t=new TextView(this);
@@ -409,6 +427,10 @@ public final class Main extends Activity {
 
 
         return true;
+    }
+    @Override protected void onPause(){
+        if(active!=null && stopFrames!=null && stopFrames.getVisibility()==View.VISIBLE) active.stopFrames();
+        super.onPause();
     }
     @Override public void onDestroy() { if(importer!=null) stopImport(); closeSession(); super.onDestroy(); }
 }

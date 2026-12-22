@@ -8,7 +8,16 @@ import static android.opengl.GLES30.*;
 // Decode on the context-owning thread. Never use guest handles as GL names.
 final class FrameStream {
     private final int[] names=new int[64],types=new int[64],check=new int[1];
-    private int uniformProgram,draws;
+    private int uniformProgram,array,indices;
+    private final ByteBuffer[] buffers=new ByteBuffer[64];
+    private final int[] attr=new int[8],stride=new int[8],end=new int[8];
+    private final boolean[] enabled=new boolean[8];
+    private void checkVertices(int last){
+        for(int i=0;i<8;i++) if(enabled[i]){
+            ByteBuffer source=buffers[attr[i]];
+            require(source!=null && end[i]+last*stride[i]<=source.limit());
+        }
+    }
     int batches,commands;
     private static void require(boolean valid){
         if(!valid) throw new IllegalArgumentException("Invalid GLES command");
@@ -35,8 +44,10 @@ final class FrameStream {
     void run(byte[] packet,int width,int height){
         ByteBuffer b=ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
         batches++;
+        int draws=0,ops=0;
         while(b.hasRemaining()){
-            require(++commands<=32768);
+            require(++ops<=4096);
+            commands++;
             int op=b.getInt(),id,s,p,t;
             switch(op){
                 case 1:
@@ -92,7 +103,52 @@ final class FrameStream {
                 case 19:{
                     int mode=b.getInt(),first=b.getInt(),n=b.getInt();
                     require(mode==GL_TRIANGLES && first>=0 && n>0 && n<=4096-first && ++draws<=4096);
+                    checkVertices(first+n-1);
                     glDrawArrays(mode,first,n);break;
+                }
+                case 20:
+                    glGenBuffers(1,check,0);
+                    save(b.getInt(),5,check[0]);break;
+                case 21:
+                    t=b.getInt();id=b.getInt();
+                    require(t==GL_ARRAY_BUFFER || t==GL_ELEMENT_ARRAY_BUFFER);
+                    glBindBuffer(t,id==0?0:handle(id,5));
+                    if(t==GL_ARRAY_BUFFER) array=id;else indices=id;
+                    break;
+                case 22:{
+                    t=b.getInt();
+                    require(t==GL_ARRAY_BUFFER || t==GL_ELEMENT_ARRAY_BUFFER);
+                    id=t==GL_ARRAY_BUFFER?array:indices;
+                    require(id!=0);
+                    int n=b.getInt();
+                    ByteBuffer bytes=data(b,n,65536);
+                    ByteBuffer store=buffers[id];
+                    if(store==null || store.capacity()<n)
+                        store=ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN);
+                    store.clear();
+                    store.put(bytes).flip();
+                    buffers[id]=store;
+                    glBufferData(t,n,store,GL_STATIC_DRAW);break;
+                }
+                case 23:{
+                    int i=b.getInt(),n=b.getInt(),step=b.getInt(),offset=b.getInt();
+                    require(i>=0 && i<8 && array!=0 && n>=1 && n<=4 && step>=0 &&
+                        step<=256 && step%4==0 && offset>=0 && offset<65536 && offset%4==0);
+                    attr[i]=array;stride[i]=step==0?n*4:step;end[i]=offset+n*4;
+                    glVertexAttribPointer(i,n,GL_FLOAT,false,step,offset);break;
+                }
+                case 24:
+                    id=b.getInt();require(id>=0 && id<8);
+                    enabled[id]=true;glEnableVertexAttribArray(id);break;
+                case 25:{
+                    int n=b.getInt(),offset=b.getInt();
+                    ByteBuffer ix=buffers[indices];
+                    require(ix!=null && n>0 && n<=4096 && offset>=0 && offset%2==0 &&
+                        offset<=ix.limit()-2*n && ++draws<=4096);
+                    int last=0;
+                    for(int i=0;i<n;i++) last=Math.max(last,ix.getShort(offset+2*i)&65535);
+                    checkVertices(last);
+                    glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_SHORT,offset);break;
                 }
                 default: throw new IllegalArgumentException("Unknown graphics opcode");
             }

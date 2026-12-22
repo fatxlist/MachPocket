@@ -31,6 +31,20 @@ final class Session implements ServiceConnection {
         relay=useRelay?new PixelRelay(ui):null;
     }
     boolean owns(PixelRelay r){return relay==r;}
+    private boolean stopping;
+    void heartbeat(){
+        if(!bound || !pending || stopping) return;
+        handler.removeCallbacks(timeout);
+        handler.postDelayed(timeout,8000);
+    }
+    void stopFrames(){
+        if(!bound || relay==null || stopping) return;
+        stopping=true;
+        relay.requestStop();
+        handler.postDelayed(()->{
+            if(bound) ui.result("Stopped by user."+relayInfo());
+        },500);
+    }
     private String relayInfo(){
         return relay==null?"":"\nAndroid EGL relay: "+relay.status+relay.summary();
     }

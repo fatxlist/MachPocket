@@ -81,7 +81,17 @@ static int system_path(const char *path){
         !strcmp(path,"/usr/lib/libc++.1.dylib") ||
         !strcmp(path,"/usr/lib/swift/libswiftCore.dylib");
 }
+// MachPocket extension for relay guests. Coordinates in a 512 pt square,
+// origin at the top left. One snapshot arrives with each presented frame.
+static unsigned touch_state;
+static int poll_touch(int *x,int *y){
+    if(x) *x=(touch_state>>2)&1023;
+    if(y) *y=(touch_state>>12)&1023;
+    return (touch_state&(1u<<22))?-1:!!(touch_state&2);
+}
 static uintptr_t runtime_symbol(const char *path,const char *sym){
+    if(!strcmp(path,"/System/Library/Frameworks/UIKit.framework/UIKit") &&
+       !strcmp(sym,"_MPPollTouch")) return (uintptr_t)poll_touch;
     if(!strcmp(path,GL_PATH)) return gl_symbol(sym);
     if(!strcmp(path,CM_PATH)) return media_symbol(sym);
     if(!strcmp(path,SWIFT_FOUNDATION) || !strcmp(path,SWIFT_CONCURRENCY)) return swift_overlay(path,sym);
