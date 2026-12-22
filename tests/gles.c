@@ -50,7 +50,19 @@ static int mesa_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst){
     pixel_call=mesa_pixels;
     return ok;
 }
+static int check_asset(const void *src,int bytes,int present){
+    const uint32_t *words=src;
+    assert(!present && bytes==24 && words[0]==26 && words[1]==0 && words[2]==11);
+    assert(!memcmp(words+3,"Balloon.png",12));
+    return 1;
+}
 int main(void){
+    frame_call=check_asset;
+    bundle_texture("");
+    assert(soft_get()==0x501 && !queued);
+    bundle_texture("Balloon.png");
+    assert(queued==6 && submit_frame(0) && !queued);
+    frame_call=NULL;
     unsigned char step=0;
     progress_byte=&step;
     cpu_gl=1;
