@@ -29,6 +29,14 @@ public class PackageTest {
            !Compatibility.inspect(linked.program,linked.libraries.keySet()).contains("Scale.dylib") ||
            !Arrays.equals(linked.program,Files.readAllBytes(Paths.get("build/Linked")))) throw new AssertionError();
         Files.write(Paths.get("build/payload.bin"),linked.payload());
+        for(PackageFile app:new PackageFile[]{linked,PackageFile.open(new File("build/runtime/Keep.ipa"))}){
+            byte[] expected=java.security.MessageDigest.getInstance("SHA-256").digest(app.payload());
+            if(!Arrays.equals(expected,app.writePayload(java.nio.ByteBuffer.allocate(app.payloadSize()))))
+                throw new AssertionError("Guest storage identity");
+            try(java.nio.channels.WritableByteChannel sink=java.nio.channels.Channels.newChannel(OutputStream.nullOutputStream())){
+                if(!Arrays.equals(expected,app.writePayload(sink))) throw new AssertionError("Disk identity");
+            }
+        }
         for(int variant:new int[]{0,1}){
             java.nio.ByteBuffer fat=java.nio.ByteBuffer.allocate(4096+raw.length);
             fat.putInt(0xcafebabe+variant).putInt(2).putInt(0x1000007);

@@ -52,14 +52,33 @@ final class PixelRelay extends Binder {
     void updated(){updates++;}
     private static final int STOP=1<<22;
     void requestStop(){input|=STOP;}
+    // Only the single EGL thread waits for a tick. Reuse its callback and
+    // avoid boxing frame timestamps or allocating futures at display rate.
+    private final Object tickLock=new Object();
+    private long tickTime;
+    private boolean waiting;
+    private final Choreographer.FrameCallback callback=this::frame;
+    private void frame(long time){
+        android.view.Display d=ui.getWindow().getDecorView().getDisplay();
+        hz=d==null?0:d.getRefreshRate();
+        synchronized(tickLock){
+            tickTime=time;
+            waiting=false;
+            tickLock.notifyAll();
+        }
+    }
     private long nextTick() throws Exception {
-        CompletableFuture<Long> tick=new CompletableFuture<>();
-        vsync.postFrameCallback(time->{
-            android.view.Display d=ui.getWindow().getDecorView().getDisplay();
-            hz=d==null?0:d.getRefreshRate();
-            tick.complete(time);
-        });
-        return tick.get(2,TimeUnit.SECONDS);
+        long deadline=SystemClock.uptimeMillis()+2000;
+        synchronized(tickLock){
+            waiting=true;
+            vsync.postFrameCallback(callback);
+            while(waiting){
+                long remaining=deadline-SystemClock.uptimeMillis();
+                if(remaining<=0) throw new TimeoutException("Display tick timed out");
+                tickLock.wait(remaining);
+            }
+            return tickTime;
+        }
     }
     private volatile String stats="";
     PixelRelay(Main ui){this.ui=ui;}
@@ -84,7 +103,7 @@ final class PixelRelay extends Binder {
         if(!eglSwapBuffers(display,surface))
             throw new IllegalStateException("eglSwapBuffers 0x"+Integer.toHexString(eglGetError()));
         synchronized(clock){clock.record(tick,System.nanoTime(),hz);}
-        if(clock.frames==1 || clock.frames%10==0) publishTiming();
+        if(clock.frames==1 || clock.frames%24==0) publishTiming();
         return true;
     }
     private void publishTiming(){

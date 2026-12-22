@@ -263,3 +263,13 @@ with zipfile.ZipFile("Drift.ipa","w",zipfile.ZIP_DEFLATED) as z:
     for name in ("Drift","Balloon.png","Dusk.jpg"):
         z.write(name,"Payload/Drift.app/"+name)
 PY
+
+compile -fobjc-arc ../../tests/Keep.m -o keep.o
+link -L.. -lSystem -lobjc -lFoundation -lUIKit -adhoc_codesign -o Keep keep.o
+python3 - <<'PY'
+import plistlib,zipfile
+with zipfile.ZipFile("Keep.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Keep","Payload/Keep.app/Keep")
+    z.writestr("Payload/Keep.app/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Keep",
+        CFBundleIdentifier="dev.machpocket.keep",CFBundleDisplayName="Keep",CFBundleShortVersionString="1.0")))
+PY

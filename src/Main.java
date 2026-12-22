@@ -47,7 +47,7 @@ public final class Main extends Activity {
         cancel.setVisibility(View.GONE);
     }
     private PackageFile current;
-    private String report="MachPocket 0.12.0";
+    private String report="MachPocket 0.13.0";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -73,7 +73,7 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.12.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.13.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("iOS ARM64 executables on Android. System API support is limited.",16,muted,6);
         pick=action("Pick IPA or Mach-O",mint,ink);
@@ -227,7 +227,7 @@ public final class Main extends Activity {
         screen.setVisibility(View.GONE);
         metrics.setVisibility(View.GONE);
         closeSession(); busy(true); output.setText("Reading file…");
-        report="MachPocket 0.12.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.13.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
@@ -408,7 +408,7 @@ public final class Main extends Activity {
         stage=new LinearLayout(this); stage.setOrientation(LinearLayout.VERTICAL); stage.setGravity(Gravity.CENTER);
         stage.setPadding(dp(24),dp(64),dp(24),dp(48)); stage.setBackgroundColor(ink);
         scroll.addView(stage); fullscreen.setContentView(scroll);
-        fullscreen.setOnCancelListener(d->result("Window closed."));
+        fullscreen.setOnCancelListener(d->closeGuest());
         showImmersive();
     }
     private void showImmersive(){
@@ -480,14 +480,22 @@ public final class Main extends Activity {
         }
         Button exit=new Button(this);
         exit.setBackground(shape(0xff233449)); exit.setText("Close window"); exit.setTextColor(white);
-        exit.setAllCaps(false); exit.setOnClickListener(v->{ result("Window closed."); root.post(()->root.smoothScrollTo(0,0)); });
+        exit.setAllCaps(false); exit.setOnClickListener(v->{ closeGuest(); root.post(()->root.smoothScrollTo(0,0)); });
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(20);
         stage.addView(exit,lp);
 
 
         return true;
     }
+    private void closeGuest(){
+        if(active!=null) active.lifecycle(252);
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(active!=null && stage!=null) active.lifecycle(251);
+    }
     @Override protected void onPause(){
+        if(active!=null && stage!=null) active.lifecycle(250);
         if(active!=null && stopFrames!=null && stopFrames.getVisibility()==View.VISIBLE) active.stopFrames();
         super.onPause();
     }

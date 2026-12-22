@@ -8,6 +8,8 @@ import java.nio.channels.FileChannel;
 import java.io.IOException;
 
 public final class Worker extends Service {
+    private static native boolean restore(byte[] state);
+    private static native byte[] changes();
     private native byte[] execute(ByteBuffer program, byte[] argument, boolean fileBacked);
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
@@ -99,6 +101,7 @@ public final class Worker extends Service {
                         } catch(android.system.ErrnoException e){return false;}
                         System.loadLibrary("pocket");
                         configure(mode,stage);
+                        if(!restore(in.createByteArray())) throw new IllegalStateException("Invalid guest storage.");
                         started=true;
                     }
                     byte[] arg=in.createByteArray();
@@ -106,6 +109,7 @@ public final class Worker extends Service {
                     byte[] result=execute(program,arg,program!=null && !shared);
                     out.writeNoException();
                     out.writeByteArray(result);
+                    out.writeByteArray(changes());
                     return true;
                 } finally { if(shared) SharedMemory.unmap(program); disarm(); }
             }

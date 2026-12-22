@@ -89,6 +89,41 @@ final class Session implements ServiceConnection {
         call(image,argument);
         image=null;
     }
+    private android.util.AtomicFile store;
+    private static final int STORE_SIZE=10752;
+    private void prepareStore(byte[] digest){
+        String id=android.util.Base64.encodeToString(digest,android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP);
+        store=new android.util.AtomicFile(new File(ui.getNoBackupFilesDir(),"guest-v1-"+id));
+    }
+    private byte[] restore() throws IOException {
+        if(!store.getBaseFile().exists()) return null;
+        try(DataInputStream input=new DataInputStream(store.openRead())){
+            byte[] state=new byte[STORE_SIZE];
+            input.readFully(state);
+            if(input.read()!=-1) throw new IOException("Invalid guest storage size.");
+            return state;
+        }
+    }
+    private void commit(byte[] state) throws IOException {
+        if(state==null) return;
+        if(state.length!=STORE_SIZE) throw new IOException("Invalid guest update.");
+        FileOutputStream file=store.startWrite();
+        try {file.write(state); store.finishWrite(file);}
+        catch(IOException e){store.failWrite(file);throw e;}
+    }
+    private final java.util.ArrayDeque<Integer> events=new java.util.ArrayDeque<>();
+    private int desired=251;
+    void lifecycle(int event){
+        if(!bound || desired==252 || desired==event) return;
+        desired=event;
+        events.add(event);
+        dispatch();
+    }
+    private void dispatch(){
+        if(bound && !pending && binder!=null && !events.isEmpty()){
+            call(null,new byte[]{events.remove().byteValue()});
+        }
+    }
     void tap(int index) {
         if(bound && !pending) call(null,new byte[]{(byte)index});
     }
@@ -110,7 +145,7 @@ final class Session implements ServiceConnection {
                         throw new IOException("Not enough space for unpacked libraries.");
                     tmp=File.createTempFile("launch",".tmp",dir);
                     try(FileOutputStream file=new FileOutputStream(tmp)){
-                        data.writePayload(file.getChannel());
+                        prepareStore(data.writePayload(file.getChannel()));
                     }
                     try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(tmp,ParcelFileDescriptor.MODE_READ_ONLY)){
                         in.writeInt(1);
@@ -119,7 +154,7 @@ final class Session implements ServiceConnection {
                 } else if(data!=null){
                     try(SharedMemory shm=SharedMemory.create("mach",data.payloadSize())){
                         ByteBuffer buf=shm.mapReadWrite();
-                        try {data.writePayload(buf);} finally {SharedMemory.unmap(buf);}
+                        try {prepareStore(data.writePayload(buf));} finally {SharedMemory.unmap(buf);}
                         if(!shm.setProtect(OsConstants.PROT_READ)) throw new IOException();
                         in.writeInt(0);
                         shm.writeToParcel(in,0);
@@ -131,16 +166,20 @@ final class Session implements ServiceConnection {
                     in.writeInt(cpu?1:relay!=null?2:0);
                     if(relay!=null) in.writeStrongBinder(relay);
                     progress.writeToParcel(in,0);
+                    in.writeByteArray(restore());
                 }
                 in.writeByteArray(arg);
                 if(!remote.transact(data==null?Worker.TAP:Worker.RUN,in,out,0)) throw new IOException();
                 out.readException();
                 String text=new String(out.createByteArray(),StandardCharsets.UTF_8);
+                if(Thread.currentThread().isInterrupted()) return;
+                commit(out.createByteArray());
                 handler.post(()->{
                     if(!bound) return;
                     pending=false;
                     handler.removeCallbacks(timeout);
                     ui.result(text.startsWith("Could not ") ? diagnostic(text) : text.startsWith("MPUI1\n")?text:text+relayInfo());
+                    dispatch();
                 });
             } catch(Exception e) {
                 handler.post(()->fail("Launch error: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())));

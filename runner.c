@@ -225,21 +225,55 @@ done:
 static const char *guest_tap(unsigned index){
     if(!gl_enter()) return "Could not rebind EGL context.";
     gl_stage(10);
-    const char *result=tap(index);
+    const char *result;
+    if(index>=250 && index<=252){
+        lifecycle(index);
+        result=bridge_error?bridge_reason():index==252?"Window closed.":snapshot();
+    } else result=tap(index);
     gl_leave();
     return result;
 }
 #ifdef HOST_TEST
+#include <stdlib.h>
 int main(int argc,char **argv){
     static byte data[80*1024*1024+12+4*MAX_LIBRARIES];
     size_t n=fread(data,1,sizeof data,stdin);
     cpu_gl=1;
+    const char *path=getenv("KEEP_STATE");
+    if(path){
+        FILE *f=fopen(path,"rb");
+        if(f){
+            if(!fread(records,sizeof records,1,f) || !valid_store()) return 2;
+            fclose(f);
+        }
+    }
     puts(run(data,n,argc>1?argv[1]:""));
-    for(int i=2;i<argc;i++) puts(guest_tap(argv[i][0]-'0'));
+    for(int i=2;i<argc;i++) puts(guest_tap(argv[i][0]=='p'?250:argv[i][0]=='r'?251:argv[i][0]=='q'?252:argv[i][0]-'0'));
+    if(path && dirty){
+        FILE *f=fopen(path,"wb");
+        if(!f || !fwrite(records,sizeof records,1,f) || fclose(f)) return 3;
+    }
     return 0;
 }
 #else
 #include <jni.h>
+JNIEXPORT jboolean JNICALL Java_dev_machpocket_Worker_restore(JNIEnv *e,jclass cls,jbyteArray state){
+    (void)cls;
+    if(!state) return JNI_TRUE;
+    if((*e)->GetArrayLength(e,state)!=sizeof records) return JNI_FALSE;
+    (*e)->GetByteArrayRegion(e,state,0,sizeof records,(jbyte*)records);
+    return valid_store();
+}
+JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_changes(JNIEnv *e,jclass cls){
+    (void)cls;
+    if(!dirty || bridge_error) return NULL;
+    jbyteArray out=(*e)->NewByteArray(e,sizeof records);
+    if(out){
+        (*e)->SetByteArrayRegion(e,out,0,sizeof records,(const jbyte*)records);
+        dirty=0;
+    }
+    return out;
+}
 // Query the same symbol registry as the loader, without opening an EGL context
 // or executing guest code. The UI process and the isolated worker are separate.
 JNIEXPORT jint JNICALL Java_dev_machpocket_Compatibility_probe(JNIEnv *e,jclass cls,jstring library,jstring symbol){

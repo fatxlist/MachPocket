@@ -3,9 +3,9 @@
 // The isolated worker owns one session. Objects are reclaimed on worker exit.
 typedef struct Object Object;
 typedef void (*Action)(Object *,const char *,Object *);
-enum Kind { ROOT, STRING, ARRAY, DICT, WINDOW, LABEL, IMAGE, IMAGE_VIEW, BUTTON, CONTROLLER, VIEW, APP, NUMBER, CUSTOM };
+enum Kind { ROOT, STRING, ARRAY, DICT, WINDOW, LABEL, IMAGE, IMAGE_VIEW, BUTTON, CONTROLLER, VIEW, APP, NUMBER, DEFAULTS, FILES, CUSTOM };
 static const char *const classes[]={"NSObject","NSString","NSArray","NSDictionary","UIWindow",
-    "UILabel","UIImage","UIImageView","UIButton","UIViewController","UIView","UIApplication","NSNumber"};
+    "UILabel","UIImage","UIImageView","UIButton","UIViewController","UIView","UIApplication","NSNumber","NSUserDefaults","NSFileManager"};
 struct Object {
     // Reserve the first 256 bytes for compiler-generated instance offsets.
     Object *guest_isa;
@@ -140,21 +140,76 @@ static Object *application(void){
     static Object app={.kind=APP};
     return &app;
 }
+#include "defaults.h"
+static Object *delegate_instance;
+static int app_state=1;
+static int notify_app(const char *name,int launch){
+    if(!delegate_instance) return -1;
+    Object *cls=delegate_instance->isa;
+    for(unsigned i=0;i<cls->count;i++){
+        if(strcmp(name,cls->methods[i].name)) continue;
+        if(launch){
+            signed char (*fn)(Object*,const char*,Object*,Object*);
+            memcpy(&fn,&cls->methods[i].imp,sizeof fn);
+            return !!fn(delegate_instance,cls->methods[i].name,application(),NULL);
+        }
+        cls->methods[i].imp(delegate_instance,cls->methods[i].name,application());
+        return 1;
+    }
+    return -1;
+}
+static void lifecycle(unsigned event){
+    if((event==250 || event==252) && !app_state){
+        app_state=1;
+        notify_app("applicationWillResignActive:",0);
+        app_state=2;
+        notify_app("applicationDidEnterBackground:",0);
+    }
+    if(event==251 && app_state){
+        if(app_state==2) notify_app("applicationWillEnterForeground:",0);
+        app_state=0;
+        notify_app("applicationDidBecomeActive:",0);
+    }
+    if(event==252) notify_app("applicationWillTerminate:",0);
+}
 static int application_main(int argc,char **argv,Object *principal,Object *delegate){
     (void)argc; (void)argv; (void)principal;
     Object *cls=lookup(text_of(delegate)), *instance=make(CUSTOM);
     if(!cls || cls->kind!=CUSTOM || !instance){bridge_error=1;return 1;}
     instance->isa=cls; instance->guest_isa=cls->raw_class;
-    for(unsigned i=0;i<cls->count;i++){
-        const char *name=cls->methods[i].name;
-        if(!strcmp(name,"application:didFinishLaunchingWithOptions:")){
-            typedef signed char (*Launch)(Object*,const char*,Object*,Object*);
-            Launch launch;
-            memcpy(&launch,&cls->methods[i].imp,sizeof launch);
-            return launch(instance,name,application(),NULL)?0:1;
-        }
-    }
-    bridge_error=1;return 1;
+    delegate_instance=instance;
+    if(!notify_app("application:willFinishLaunchingWithOptions:",1)) return 1;
+    int ok=notify_app("application:didFinishLaunchingWithOptions:",1);
+    if(ok<0) ok=notify_app("applicationDidFinishLaunching:",0);
+    if(ok<0){bridge_error=1;return 1;}
+    if(!ok) return 1;
+    lifecycle(251);
+    return 0;
+}
+static Object *object_class(Object *o){
+    if(!o) return NULL;
+    o=normalize(o);
+    if(known_class(o)) return o;
+    if(wide((byte*)o)==(uintptr_t)&constant_class) return lookup("NSString");
+    if(!owned(o) && o!=application()) return NULL;
+    return o->isa?o->isa:o->kind<CUSTOM?lookup(classes[o->kind]):NULL;
+}
+static const char *class_get_name(Object *cls){
+    cls=normalize(cls);
+    if(!known_class(cls)) return "";
+    return cls->kind==CUSTOM?cls->text:classes[cls->kind];
+}
+static Object *from_string(Object *o){return lookup(text_of(o));}
+static const char *sel_name(const char *s){return s?s:"<null selector>";}
+static int sel_equal(const char *a,const char *b){return a==b || (a && b && !strcmp(a,b));}
+static const char *register_selector(const char *s){
+    static char names[128][128];
+    static unsigned count;
+    if(!s || strlen(s)>=128) return NULL;
+    for(unsigned i=0;i<count;i++) if(!strcmp(names[i],s)) return names[i];
+    if(count==128) return NULL;
+    memcpy(names[count],s,strlen(s)+1);
+    return names[count++];
 }
 static int add_method(Object *cls,const char *sel,Action imp,const char *encoding){
     if(!cls || !cls->is_class || cls->kind!=CUSTOM || cls->count>=8 || (strcmp(encoding,"v@:@") && strcmp(encoding,"c@:@@"))) return 0;
@@ -185,15 +240,25 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
             }
         }
     }
-    if(IS("class")) return (uintptr_t)(self->is_class?self:self->isa);
+    if(IS("class")) return (uintptr_t)object_class(self);
+    if(IS("isMemberOfClass:")) return object_class(self)==normalize(arg);
+    if(IS("isKindOfClass:")) return object_class(self)==normalize(arg) || arg==types+ROOT ||
+        (arg==types+VIEW && (k==BUTTON || k==WINDOW || k==LABEL || k==IMAGE_VIEW));
     if(!literal && self->is_class){
         if(k==APP && IS("sharedApplication")) return (uintptr_t)application();
+        if((k==DEFAULTS && IS("standardUserDefaults")) || (k==FILES && IS("defaultManager"))){
+            if(!self->value) self->value=make(k);
+            return (uintptr_t)self->value;
+        }
+        if(k==STRING && (IS("stringWithContentsOfFile:") || (IS("stringWithContentsOfFile:encoding:error:") && b==4)))
+            return (uintptr_t)read_record(find_record(arg,1,0));
         Object *o=make(k);
         if(!o) return 0;
         o->isa=self; o->guest_isa=self->raw_class;
         if(IS("new") || IS("alloc") || (k==BUTTON && IS("buttonWithType:"))) return (uintptr_t)o;
-        if(k==NUMBER && IS("numberWithInt:")){
-            snprintf(o->text,sizeof o->text,"%d",(int)a);
+        if(k==NUMBER && (IS("numberWithInt:") || IS("numberWithInteger:") || IS("numberWithBool:"))){
+            o->tag=IS("numberWithInt:")?(int)a:IS("numberWithBool:")?!!(byte)a:(intptr_t)a;
+            snprintf(o->text,sizeof o->text,"%ld",(long)o->tag);
         } else if(k==STRING && IS("stringWithUTF8String:") && a){
             if(strlen((char*)a)>=sizeof o->text){bridge_error=1;return 0;}
             memcpy(o->text,(char*)a,strlen((char*)a)+1);
@@ -208,6 +273,18 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     }
     if(IS("init") || IS("retain") || IS("autorelease")) return (uintptr_t)self;
     if(IS("release")) return 0;
+    if(k==APP && IS("delegate")) return (uintptr_t)delegate_instance;
+    if(k==APP && IS("applicationState")) return app_state;
+    if(k==APP && IS("keyWindow")) return (uintptr_t)window;
+    if(k==CONTROLLER && IS("setTitle:")){self->key=arg;return 0;}
+    if(k==CONTROLLER && IS("title")) return (uintptr_t)self->key;
+    if(k==DEFAULTS) return preferences(sel,a,(Object*)b);
+    if(k==FILES && IS("fileExistsAtPath:")) return find_record(arg,1,0)!=NULL;
+    if(k==FILES && IS("removeItemAtPath:error:")) return erase_record(find_record(arg,1,0));
+    if(k==STRING && (IS("writeToFile:atomically:") || (IS("writeToFile:atomically:encoding:error:") && c==4)))
+        return put_record(arg,DOCUMENT,0,text_of(self));
+    if(k==NUMBER && (IS("integerValue") || IS("intValue"))) return self->tag;
+    if(k==NUMBER && IS("boolValue")) return self->tag!=0;
     if(k==NUMBER && IS("stringValue")){
         Object *str=make(STRING);
         if(str) memcpy(str->text,self->text,sizeof str->text);
@@ -295,6 +372,13 @@ static uintptr_t resolve(const char *sym){
     if(!strcmp(sym,"_objc_autoreleaseReturnValue") || !strcmp(sym,"_objc_unsafeClaimAutoreleasedReturnValue")) return (uintptr_t)pass_object;
     if(!strcmp(sym,"_NSLog")) return (uintptr_t)log_string;
     if(!strcmp(sym,"_UIApplicationMain")) return (uintptr_t)application_main;
+    if(!strcmp(sym,"_object_getClass")) return (uintptr_t)object_class;
+    if(!strcmp(sym,"_class_getName")) return (uintptr_t)class_get_name;
+    if(!strcmp(sym,"_NSClassFromString")) return (uintptr_t)from_string;
+    if(!strcmp(sym,"_sel_getName")) return (uintptr_t)sel_name;
+    if(!strcmp(sym,"_sel_isEqual")) return (uintptr_t)sel_equal;
+    if(!strcmp(sym,"_sel_registerName")) return (uintptr_t)register_selector;
+    if(!strcmp(sym,"_objc_lookUpClass")) return (uintptr_t)lookup;
     if(!strcmp(sym,"_objc_getClass")) return (uintptr_t)lookup;
     if(!strcmp(sym,"_objc_autoreleasePoolPush")) return (uintptr_t)pool_push;
     if(!strcmp(sym,"_objc_autoreleasePoolPop")) return (uintptr_t)pool_pop;

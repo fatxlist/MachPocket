@@ -14,8 +14,8 @@ PY
 python3 - <<'PY'
 from pathlib import Path
 for name,path,exports in [
-    ('objc','/usr/lib/libobjc.A.dylib','_objc_unsafeClaimAutoreleasedReturnValue _objc_retain _objc_release _objc_retainAutoreleasedReturnValue _objc_autoreleaseReturnValue _objc_storeStrong _objc_autoreleasePoolPush _objc_autoreleasePoolPop _objc_alloc_init __objc_empty_cache _objc_msgSend _objc_allocateClassPair _objc_registerClassPair _class_addMethod'),
-    ('Foundation','/System/Library/Frameworks/Foundation.framework/Foundation','_NSStringFromClass _OBJC_CLASS_$_NSNumber _OBJC_METACLASS_$_NSObject ___CFConstantStringClassReference _NSLog _OBJC_CLASS_$_NSObject _OBJC_CLASS_$_NSString _OBJC_CLASS_$_NSArray _OBJC_CLASS_$_NSDictionary'),
+    ('objc','/usr/lib/libobjc.A.dylib','_class_getName _object_getClass _sel_getName _sel_registerName _sel_isEqual _objc_unsafeClaimAutoreleasedReturnValue _objc_retain _objc_release _objc_retainAutoreleasedReturnValue _objc_autoreleaseReturnValue _objc_storeStrong _objc_autoreleasePoolPush _objc_autoreleasePoolPop _objc_alloc_init __objc_empty_cache _objc_msgSend _objc_allocateClassPair _objc_registerClassPair _class_addMethod'),
+    ('Foundation','/System/Library/Frameworks/Foundation.framework/Foundation','_NSClassFromString _OBJC_CLASS_$_NSUserDefaults _OBJC_CLASS_$_NSFileManager _NSStringFromClass _OBJC_CLASS_$_NSNumber _OBJC_METACLASS_$_NSObject ___CFConstantStringClassReference _NSLog _OBJC_CLASS_$_NSObject _OBJC_CLASS_$_NSString _OBJC_CLASS_$_NSArray _OBJC_CLASS_$_NSDictionary'),
     ('UIKit','/System/Library/Frameworks/UIKit.framework/UIKit','_UIApplicationMain _OBJC_CLASS_$_UIViewController _OBJC_CLASS_$_UIWindow _OBJC_CLASS_$_UILabel _OBJC_CLASS_$_UIImage _OBJC_CLASS_$_UIImageView _OBJC_CLASS_$_UIButton')]:
     Path('build/lib'+name+'.tbd').write_text("""--- !tapi-tbd
 tbd-version: 4

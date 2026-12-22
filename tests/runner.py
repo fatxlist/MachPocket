@@ -108,3 +108,23 @@ result=run(gl)
 assert "Graphics: CPU RGBA8" in result and "main → 91" in result,result
 assert "_glReadPixBAD" in run(gl.replace(b"_glReadPixels",b"_glReadPixBAD"))
 print("PrismGL ARM64 CPU pixel readback and unsupported import passed")
+
+# Separate worker processes, including a cold restart without a close event.
+import os,tempfile
+with tempfile.TemporaryDirectory() as folder:
+    state=pathlib.Path(folder)/"store"
+    def keep(*events):
+        return subprocess.check_output(sys.argv[1:]+["",*events],input=pathlib.Path("build/runtime/Keep").read_bytes(),
+            env=dict(os.environ,KEEP_STATE=str(state)),timeout=6).decode()
+    first=keep("4","p","r","q")
+    assert "Saved taps: 0" in first and "File: 1" in first and "First launch" in first,first
+    assert "Background" in first and "Resumed" in first and "Window closed." in first,first
+    assert state.stat().st_size==10752
+    second=keep("4")
+    assert "Saved taps: 1\nL01 File: 1" in second and "Closed normally" in second,second
+    assert "Saved taps: 2\nL01 File: 2" in keep()
+    state.write_bytes(b'X'*10752)
+    try: keep()
+    except subprocess.CalledProcessError as e: assert e.returncode==2
+    else: raise AssertionError("invalid guest storage accepted")
+print("Keep launch, pause, resume, close, saved preferences and file passed")

@@ -5,11 +5,23 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.12.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.13.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/3ae6b167e10c5eea292868df4b516425df046f92/v0.12.0/MachPocket-0.12.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/3ae6b167e10c5eea292868df4b516425df046f92/v0.12.0/MachPocket-0.12.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/afbc33ceaf320ce17e02cd5ad9680ac26ee1f8bc/v0.13.0/MachPocket-0.13.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/afbc33ceaf320ce17e02cd5ad9680ac26ee1f8bc/v0.13.0/MachPocket-0.13.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+
+## Keep · data across launches
+
+[Download Keep.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/afbc33ceaf320ce17e02cd5ad9680ac26ee1f8bc/v0.13.0/Keep.ipa) · [Objective-C source](tests/Keep.m)
+
+1. Open Keep via **Pick IPA or Mach-O** and tap **Run**. Tap **Save +1** twice. Both **Saved taps** and **File** should read 2 on a fresh install.
+2. Switch to another app and return. Look for **Resumed** if Android kept the activity alive.
+3. Tap **Close window** and open the same IPA again. Both numbers should still be 2. **Closed normally** confirms the termination callback ran on the previous launch. Android can also stop the process without a termination callback.
+
+The bridge sends launch, active, background, foreground and close callbacks for its UIKit window. The Android host commits changes after each completed call. The private store is keyed by the SHA-256 of the loaded executable payload including libraries. Changing the code starts a separate store. Removing a library shortcut leaves state in place. Clearing MachPocket app data removes all stores and saved packages.
+
+The store holds 32 entries total across integer, boolean and string preferences and virtual UTF-8 documents. Keys and names are limited to 63 UTF-8 bytes and values to 255 bytes. Use a single filename or `Documents/name`. Only the supported NSString and NSFileManager methods access these records. There is no guest access to Android paths through this API.
 
 ## Drift · two-finger gestures and bundle textures
 
@@ -155,14 +167,14 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.12.0 |
+| Feature | Support in 0.13.0 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
 | Console | `puts`, `strlen`, `strcmp`, one argument, up to 16 KiB of output |
-| Objective-C | Selected `objc_msgSend` calls, class creation and handler registration via `class_addMethod`. Up to 16 direct `NSObject` subclasses and 16 instance methods per class; instance size up to 256 bytes |
+| Objective-C | Class and selector lookup, selected `objc_msgSend` calls, class creation and handler registration via `class_addMethod`. Up to 16 direct `NSObject` subclasses and 16 instance methods per class; instance size up to 256 bytes |
 | ARC | Partial `retain`, `release`, `storeStrong`, and return-value operations. The 4096-object pool is freed only when the worker exits |
-| Foundation | UTF-8, ASCII, and UTF-16 strings, integer `NSNumber`, `NSLog` without format specifiers, short arrays, single-entry dictionary |
+| Foundation | UTF-8, ASCII, and UTF-16 strings, integer `NSNumber`, `NSLog` without format specifiers, short arrays, single-entry dictionary, limited `NSUserDefaults` and virtual text files |
 | UI | Subset of `UIApplicationMain`, `UIWindow`, and `UIViewController`. Vertical stack of labels, buttons, and images. Three built-in symbols and standalone PNG/JPEG files from the bundle root |
 | Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
 | C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |

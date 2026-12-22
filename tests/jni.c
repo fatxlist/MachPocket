@@ -112,6 +112,17 @@ int main(int argc,char **argv){
     if(!configure) return 5;
     stage.length=16+98304;
     configure(&env,NULL,getenv("TEST_RELAY")?2:1,(jobject)&stage);
+    const char *path=getenv("KEEP_STATE");
+    jboolean (*restore)(JNIEnv*,jclass,jbyteArray)=dlsym(lib,"Java_dev_machpocket_Worker_restore");
+    jbyteArray (*changes)(JNIEnv*,jclass)=dlsym(lib,"Java_dev_machpocket_Worker_changes");
+    if(path){
+        FILE *f=fopen(path,"rb");
+        if(f){
+            reply.length=fread(reply.data,1,sizeof reply.data,f);
+            fclose(f);
+            if(!restore(&env,NULL,(jbyteArray)&reply)) return 2;
+        }
+    }
     struct stat st;
     if(!fstat(0,&st) && S_ISREG(st.st_mode) && st.st_size>0){
         image.length=st.st_size;
@@ -123,8 +134,13 @@ int main(int argc,char **argv){
     fwrite(reply.data,1,reply.length,stdout);
     if(getenv("CAPTURE_FRAMES")) assert(frames==((getenv("TOUCH_TEST") || getenv("DRIFT_TEST"))?120:72));
     for(int i=2;i<argc;i++){
-        image.length=1;argument.length=1;argument.data[0]=argv[i][0]-48;
+        image.length=1;argument.length=1;argument.data[0]=argv[i][0]=='p'?250:argv[i][0]=='r'?251:argv[i][0]=='q'?252:argv[i][0]-48;
         call(&env,NULL,NULL,(jbyteArray)&argument,JNI_FALSE);
         fwrite(reply.data,1,reply.length,stdout);
+    }
+    if(path && changes(&env,NULL)){
+        FILE *f=fopen(path,"wb");
+        assert(f && fwrite(reply.data,1,reply.length,f)==reply.length && !fclose(f));
+        assert(!changes(&env,NULL));
     }
 }

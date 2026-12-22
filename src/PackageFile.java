@@ -28,8 +28,8 @@ final class PackageFile {
         for(Slice lib:libraries.values()) size+=lib.length;
         return size;
     }
-    void writePayload(ByteBuffer buf) throws IOException {
-        writePayload(new WritableByteChannel(){
+    byte[] writePayload(ByteBuffer buf) throws IOException {
+        return writePayload(new WritableByteChannel(){
             public boolean isOpen(){return true;}
             public void close(){}
             public int write(ByteBuffer part){int n=part.remaining();buf.put(part);return n;}
@@ -38,7 +38,12 @@ final class PackageFile {
     private static void send(WritableByteChannel out,ByteBuffer part) throws IOException {
         while(part.hasRemaining()) if(out.write(part)<=0) throw new IOException("Failed to write package.");
     }
-    void writePayload(WritableByteChannel out) throws IOException {
+    // Include the header, executable and every loaded library in the storage identity.
+    byte[] writePayload(WritableByteChannel out) throws IOException {
+        java.security.MessageDigest digest;
+        try {digest=java.security.MessageDigest.getInstance("SHA-256");}
+        catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
+
         ByteBuffer buf=ByteBuffer.allocate(headerSize());
         buf.order(ByteOrder.LITTLE_ENDIAN);
         int n=libraries.size();
@@ -48,9 +53,11 @@ final class PackageFile {
             for(Slice lib:libraries.values()) buf.putInt(lib.length);
         }
         buf.flip();
+        digest.update(buf.asReadOnlyBuffer());
+        digest.update(program);
         send(out,buf);
         send(out,ByteBuffer.wrap(program));
-        if(n==0) return;
+        if(n==0) return digest.digest();
         byte[] chunk=new byte[128*1024];
         try(ZipFile zip=new ZipFile(file)){
             for(Slice lib:libraries.values()){
@@ -62,12 +69,14 @@ final class PackageFile {
                         if(Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                         int part=Math.min(chunk.length,left);
                         in.readFully(chunk,0,part);
+                        digest.update(chunk,0,part);
                         send(out,ByteBuffer.wrap(chunk,0,part));
                         left-=part;
                     }
                 }
             }
         }
+        return digest.digest();
     }
     byte[] payload() throws IOException {
         ByteBuffer b=ByteBuffer.allocate(payloadSize());
