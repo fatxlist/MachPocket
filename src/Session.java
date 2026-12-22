@@ -28,10 +28,11 @@ final class Session implements ServiceConnection {
     private final PixelRelay relay;
     Session(Main ui,boolean cpu,boolean useRelay) {
         this.ui=ui; this.cpu=cpu;
-        relay=useRelay?new PixelRelay():null;
+        relay=useRelay?new PixelRelay(ui):null;
     }
+    boolean owns(PixelRelay r){return relay==r;}
     private String relayInfo(){
-        return relay==null?"":"\nAndroid EGL relay: "+relay.status;
+        return relay==null?"":"\nAndroid EGL relay: "+relay.status+relay.summary();
     }
     private String diagnostic(String message){
         if(stage==null) return message;

@@ -9,6 +9,28 @@ static long long gl_millis(void){
     return clock_gettime(CLOCK_MONOTONIC,&t)?0:(long long)t.tv_sec*1000+t.tv_nsec/1000000;
 }
 #include "softgl.h"
+#include "frames.h"
+// Import order is arbitrary. Dispatch common calls only after linking.
+static void relay_clear(unsigned m){if(frame_mode) frame_clear(m);else soft_clear(m);}
+static void relay_color(float r,float g,float b,float a){
+    if(frame_mode) frame_color(r,g,b,a);else soft_color(r,g,b,a);
+}
+static void relay_view(int x,int y,int w,int h){
+    if(frame_mode) frame_view(x,y,w,h);else soft_viewport(x,y,w,h);
+}
+static unsigned relay_error(void){return frame_mode?frame_error():soft_get();}
+static int pixel_only;
+static uintptr_t relay_symbol(const char *sym){
+    if(!strcmp(sym,"_glClear")) return (uintptr_t)relay_clear;
+    if(!strcmp(sym,"_glClearColor")) return (uintptr_t)relay_color;
+    if(!strcmp(sym,"_glViewport")) return (uintptr_t)relay_view;
+    if(!strcmp(sym,"_glGetError")) return (uintptr_t)relay_error;
+    uintptr_t f=frame_symbol(sym);
+    if(f){frame_mode=1;return f;}
+    f=soft_symbol(sym);
+    if(f) pixel_only=1;
+    return f;
+}
 static int cpu_gl,soft_used;
 static volatile unsigned char *progress_byte;
 static void gl_stage(unsigned char n){if(progress_byte) *progress_byte=n;}
@@ -75,7 +97,7 @@ static int gl_load(void){
 }
 static uintptr_t gl_symbol(const char *sym){
     if(cpu_gl || pixel_call){
-        uintptr_t p=soft_symbol(sym);
+        uintptr_t p=cpu_gl?soft_symbol(sym):relay_symbol(sym);
         if(p) soft_used=1;
         return p;
     }

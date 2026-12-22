@@ -8,23 +8,76 @@ import java.util.concurrent.*;
 import static android.opengl.EGL14.*;
 import static android.opengl.GLES20.*;
 
-// Per-session endpoint. The worker can only initialize a fixed pbuffer,
-// clear a bounded rectangle, or read its own pixels. No guest pointers or code.
+import android.graphics.SurfaceTexture;
+import android.view.Surface;
+import java.util.Locale;
+
+// Per-session endpoint. Pixel and window commands use separate surfaces.
 final class PixelRelay extends Binder {
     private final ExecutorService thread=Executors.newSingleThreadExecutor();
     private EGLDisplay display=EGL_NO_DISPLAY;
     private EGLContext context=EGL_NO_CONTEXT;
     private EGLSurface surface=EGL_NO_SURFACE;
     private boolean ready,attempted;
+    private final Main ui;
+    private final CompletableFuture<SurfaceTexture> texture=new CompletableFuture<>();
+    private final FrameStream stream=new FrameStream();
+    private Surface window;
+    private int width,height,frames;
+    private long first,last,worst;
+    private volatile String stats="";
+    PixelRelay(Main ui){this.ui=ui;}
+    void available(SurfaceTexture t){if(t!=null) texture.complete(t);}
+    String summary(){
+        String snapshot=stats;
+        if(!snapshot.isEmpty()) ui.timing(this,snapshot.substring(1).split("\n")[0]);
+        return snapshot;
+    }
     private int calls;
+    private volatile boolean failed;
+    private boolean draw(byte[] packet,boolean present){
+        if(!ready || window==null || failed) return false;
+        stream.run(packet,width,height);
+        if(!present) return true;
+        if(!eglSwapBuffers(display,surface))
+            throw new IllegalStateException("eglSwapBuffers 0x"+Integer.toHexString(eglGetError()));
+        long now=System.nanoTime();
+        if(frames++==0) first=now;
+        else worst=Math.max(worst,now-last);
+        last=now;
+        if(frames>1 && last>first){
+            double ms=(last-first)/1e6/(frames-1);
+            String timing=String.format(Locale.US,"%d frames · %.1f FPS · %.2f ms",frames,1000/ms,ms);
+            stats="\n"+timing+String.format(Locale.US," · max %.2f ms\n%d commands · %d batches",
+                    worst/1e6,stream.commands,stream.batches);
+            if(frames==2 || frames%10==0) ui.runOnUiThread(()->ui.timing(this,timing));
+        } else stats="\n1 frame";
+        return true;
+    }
     volatile String status="waiting";
     private static final int SIZE=64;
 
     @Override protected synchronized boolean onTransact(int code,Parcel in,Parcel out,int flags){
-        if(code!=FIRST_CALL_TRANSACTION || out==null || in.dataSize()!=24 ||
-           thread.isShutdown() || ++calls>4096) return false;
+        if(out==null || failed || thread.isShutdown() || ++calls>4096) return false;
+        if(code==FIRST_CALL_TRANSACTION+1){
+            if(in.dataSize()<8 || in.dataSize()>98312) return false;
+            boolean present=in.readInt()!=0;
+            byte[] packet=in.createByteArray();
+            if(packet==null || packet.length%4!=0 || packet.length>98304) return false;
+            try {
+                boolean ok=thread.submit(()->draw(packet,present)).get(3,TimeUnit.SECONDS);
+                out.writeInt(ok?1:0);
+                return true;
+            } catch(Exception e){
+                failed=true;
+                String reason=String.valueOf(e.getCause()==null?e:e.getCause());
+                status+=" · "+reason.substring(0,Math.min(400,reason.length()));
+                return false;
+            }
+        }
+        if(code!=FIRST_CALL_TRANSACTION || in.dataSize()!=24) return false;
         int op=in.readInt(),x=in.readInt(),y=in.readInt(),w=in.readInt(),h=in.readInt(),color=in.readInt();
-        if(op<0 || op>2 || x<0 || y<0 || w<0 || h<0 || w>SIZE-x || h>SIZE-y) return false;
+        if(op<0 || op>3 || x<0 || y<0 || w<0 || h<0 || w>SIZE-x || h>SIZE-y) return false;
         try {
             byte[] result=thread.submit(()->command(op,x,y,w,h,color)).get(13,TimeUnit.SECONDS);
             if(result==null) return false;
@@ -36,14 +89,14 @@ final class PixelRelay extends Binder {
         }
     }
     private byte[] command(int op,int x,int y,int w,int h,int color){
-        if(op==0){
+        if(op==0 || op==3){
             if(attempted) return null;
             attempted=true;
-            ready=init();
+            ready=init(op==3);
             if(!ready) status+=" · EGL 0x"+Integer.toHexString(eglGetError());
             return ready?new byte[0]:null;
         }
-        if(!ready) return null;
+        if(!ready || window!=null) return null;
         byte[] result=new byte[0];
         if(op==1){
             glEnable(GL_SCISSOR_TEST);
@@ -62,14 +115,14 @@ final class PixelRelay extends Binder {
         if(error!=GL_NO_ERROR){status="GL error 0x"+Integer.toHexString(error);return null;}
         return result;
     }
-    private boolean init(){
+    private boolean init(boolean onscreen){
         status="eglGetDisplay";
         display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if(display==EGL_NO_DISPLAY) return false;
         status="eglInitialize";
         if(!eglInitialize(display,new int[2],0,new int[2],0)) return false;
         status="eglChooseConfig";
-        int[] attr={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,0x40,
+        int[] attr={EGL_SURFACE_TYPE,onscreen?EGL_WINDOW_BIT:EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,0x40,
             EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE};
         EGLConfig[] config=new EGLConfig[1];
         int[] count=new int[1];
@@ -77,21 +130,39 @@ final class PixelRelay extends Binder {
         status="eglCreateContext";
         context=eglCreateContext(display,config[0],EGL_NO_CONTEXT,new int[]{EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE},0);
         if(context==EGL_NO_CONTEXT) return false;
-        status="eglCreatePbufferSurface";
-        surface=eglCreatePbufferSurface(display,config[0],new int[]{EGL_WIDTH,SIZE,EGL_HEIGHT,SIZE,EGL_NONE},0);
+        if(onscreen){
+            status="TextureView";
+            ui.runOnUiThread(()->ui.prepareScreen(this));
+            try {window=new Surface(texture.get(3,TimeUnit.SECONDS));}
+            catch(Exception e){return false;}
+            status="eglCreateWindowSurface";
+            surface=eglCreateWindowSurface(display,config[0],window,new int[]{EGL_NONE},0);
+        } else {
+            status="eglCreatePbufferSurface";
+            surface=eglCreatePbufferSurface(display,config[0],new int[]{EGL_WIDTH,SIZE,EGL_HEIGHT,SIZE,EGL_NONE},0);
+        }
         if(surface==EGL_NO_SURFACE) return false;
         status="eglMakeCurrent";
         if(!eglMakeCurrent(display,surface,surface,context)) return false;
+        if(onscreen){
+            int[] size=new int[2];
+            if(!eglQuerySurface(display,surface,EGL_WIDTH,size,0) ||
+               !eglQuerySurface(display,surface,EGL_HEIGHT,size,1)) return false;
+            width=size[0];height=size[1];
+            eglSwapInterval(display,1);
+        }
         status=glGetString(GL_RENDERER)+" · "+glGetString(GL_VERSION);
         return true;
     }
     void close(){
+        texture.cancel(false);
         // Never block the UI thread on a driver call.
         thread.execute(()->{
             if(display==EGL_NO_DISPLAY) return;
             eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
             if(surface!=EGL_NO_SURFACE) eglDestroySurface(display,surface);
             if(context!=EGL_NO_CONTEXT) eglDestroyContext(display,context);
+            if(window!=null) window.release();
             eglTerminate(display);
             eglReleaseThread();
         });

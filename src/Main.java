@@ -19,6 +19,8 @@ public final class Main extends Activity {
     private Button pick, demo, pulse;
     private EditText arg;
     private CheckBox cpuGL,relayGL;
+    private TextureView screen;
+    private TextView metrics;
     private Session active;
     private ScrollView root;
     private LinearLayout stage, library;
@@ -42,7 +44,7 @@ public final class Main extends Activity {
         cancel.setVisibility(View.GONE);
     }
     private PackageFile current;
-    private String report="MachPocket 0.9.3";
+    private String report="MachPocket 0.10.0";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -68,7 +70,7 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.9.3",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.10.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("iOS ARM64 executables on Android. System API support is limited.",16,muted,6);
         pick=action("Pick IPA or Mach-O",mint,ink);
@@ -77,7 +79,7 @@ public final class Main extends Activity {
         cpuGL.setTextColor(muted);
         cpuGL.setButtonTintList(android.content.res.ColorStateList.valueOf(mint));
         relayGL=new CheckBox(this);
-        relayGL.setText("Android EGL relay · pixel test");
+        relayGL.setText("Android EGL relay · graphics and frame timing");
         relayGL.setTextColor(muted);
         relayGL.setButtonTintList(android.content.res.ColorStateList.valueOf(mint));
         add(relayGL,6);
@@ -119,6 +121,11 @@ public final class Main extends Activity {
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),1));
         demo.setOnClickListener(v->launch(null,"Orbit.ipa",null));
         status=label("OUTPUT",13,mint,26); status.setLetterSpacing(.10f);
+        screen=new TextureView(this);
+        screen.setVisibility(View.GONE);
+        body.addView(screen,new LinearLayout.LayoutParams(-1,dp(300)));
+        metrics=label("",14,mint,8);
+        metrics.setVisibility(View.GONE);
         output=label("Program output will appear here.",13,white,10);
         output.setTypeface(Typeface.MONOSPACE); output.setTextIsSelectable(true);
         output.setBackground(shape(0xff152130)); output.setPadding(dp(14),dp(16),dp(14),dp(16));
@@ -199,8 +206,11 @@ public final class Main extends Activity {
         temporary=null; current=null; images.clear();
     }
     private void launch(Uri uri,String sample,File installed) {
+        screen.setSurfaceTextureListener(null);
+        screen.setVisibility(View.GONE);
+        metrics.setVisibility(View.GONE);
         closeSession(); busy(true); output.setText("Reading file…");
-        report="MachPocket 0.9.3  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.10.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
@@ -288,6 +298,25 @@ public final class Main extends Activity {
         active=new Session(this,cpu,relayGL.isChecked());
         active.open(app,param);
     }
+    void prepareScreen(PixelRelay relay){
+        if(active==null || !active.owns(relay) || isDestroyed()) return;
+        int side=Math.max(1,body.getWidth()-body.getPaddingLeft()-body.getPaddingRight());
+        screen.setLayoutParams(new LinearLayout.LayoutParams(-1,side));
+        screen.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){relay.available(t);}
+            public void onSurfaceTextureUpdated(SurfaceTexture t){}
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture t){return true;}
+        });
+        screen.setVisibility(View.VISIBLE);
+        metrics.setVisibility(View.VISIBLE);
+        metrics.setText("Waiting for frames…");
+        if(screen.isAvailable()) relay.available(screen.getSurfaceTexture());
+        root.post(()->root.scrollTo(0,status.getTop()));
+    }
+    void timing(PixelRelay relay,String text){
+        if(active!=null && active.owns(relay)) metrics.setText(text);
+    }
     void result(String text) {
         if(isDestroyed()) return;
         busy(false);
@@ -296,6 +325,7 @@ public final class Main extends Activity {
             text="Unsupported scene or missing image resource.";
         }
         report+="\nResult\n"+text;
+        screen.setSurfaceTextureListener(null);
         closeSession(); output.setText(text);
         output.post(()->root.smoothScrollTo(0,Math.max(0,status.getTop()-dp(12))));
     }

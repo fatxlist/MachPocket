@@ -33,9 +33,28 @@ static void release(JNIEnv *e,jstring s,const char *ptr){}
 // bounded memory target standing in for Android's Binder/EGL endpoint.
 static jclass worker_class(JNIEnv *e,jobject o){return (jclass)&image;}
 static jmethodID method(JNIEnv *e,jclass c,const char *name,const char *sig){
+    if(!strcmp(name,"commands") && !strcmp(sig,"([BZ)Z")) return (jmethodID)&reply;
     if(!strcmp(name,"pixels") && !strcmp(sig,"(IIIIII)[B")) return (jmethodID)&image;
     if(!strcmp(name,"initializingEgl") && !strcmp(sig,"(Z)V")) return (jmethodID)&argument;
     return NULL;
+}
+static int frames;
+static jboolean commands(JNIEnv *e,jobject o,jmethodID m,...){
+    va_list args;
+    va_start(args,m);
+    struct array *packet=(struct array*)va_arg(args,jbyteArray);
+    int present=va_arg(args,int);
+    va_end(args);
+    assert(m==(jmethodID)&reply && packet->length>0 && packet->length<=98304);
+    if(getenv("CAPTURE_FRAMES")){
+        FILE *f=fopen("build/frames.bin",frames?"ab":"wb");
+        assert(f && present);
+        fwrite(&packet->length,4,1,f);
+        fwrite(packet->data,1,packet->length,f);
+        fclose(f);
+    }
+    frames+=present;
+    return JNI_TRUE;
 }
 static void timer(JNIEnv *e,jobject o,jmethodID m,...){assert(m==(jmethodID)&argument);}
 static void drop(JNIEnv *e,jobject o){}
@@ -49,7 +68,7 @@ static jobject pixels(JNIEnv *e,jobject o,jmethodID m,...){
     int w=va_arg(args,int),h=va_arg(args,int);
     uint32_t color=va_arg(args,int);
     va_end(args);
-    assert(op>=0 && op<=2 && x>=0 && y>=0 && w>=0 && h>=0 && w<=64-x && h<=64-y);
+    assert(op>=0 && op<=3 && x>=0 && y>=0 && w>=0 && h>=0 && w<=64-x && h<=64-y);
     result.length=op==2?w*h*4:0;
     for(int row=0;row<h;row++){
         if(op==1) for(int col=0;col<w;col++) target[y+row][x+col]=color;
@@ -60,7 +79,7 @@ static jobject pixels(JNIEnv *e,jobject o,jmethodID m,...){
 int main(int argc,char **argv){
     const struct JNINativeInterface_ table={
         .GetObjectClass=worker_class,.GetMethodID=method,.DeleteLocalRef=drop,
-        .CallObjectMethod=pixels,.CallVoidMethod=timer,
+        .CallBooleanMethod=commands,.CallObjectMethod=pixels,.CallVoidMethod=timer,
         .GetStringUTFChars=utf,.ReleaseStringUTFChars=release,
         .GetArrayLength=size,.GetDirectBufferAddress=get,.GetDirectBufferCapacity=capacity,
         .GetByteArrayRegion=readArg,.NewByteArray=create,.SetByteArrayRegion=writeOut
@@ -88,6 +107,7 @@ int main(int argc,char **argv){
     if(argc>1) argument.length=snprintf((char*)argument.data,sizeof argument.data,"%s",argv[1]);
     call(&env,NULL,(jbyteArray)&image,(jbyteArray)&argument,mapped!=NULL);
     fwrite(reply.data,1,reply.length,stdout);
+    if(getenv("CAPTURE_FRAMES")) assert(frames==72);
     for(int i=2;i<argc;i++){
         image.length=1;argument.length=1;argument.data[0]=argv[i][0]-48;
         call(&env,NULL,NULL,(jbyteArray)&argument,JNI_FALSE);

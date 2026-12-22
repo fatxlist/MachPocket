@@ -194,10 +194,11 @@ static const char *run(const byte *b,size_t n,char *arg) {
         goto done;
     }
     if(soft_used && pixel_call){
+        if(frame_mode && pixel_only){result="Pixel readback and window drawing cannot be mixed.";goto done;}
         gl_stage(12);
         egl_timer(1);
         long long start=gl_millis();
-        int ready=pixel_call(0,0,0,0,0,0,NULL);
+        int ready=pixel_call(frame_mode?3:0,0,0,0,0,0,NULL);
         egl_timer(0);
         if(!ready){result="Could not start Android EGL relay.";goto done;}
         char info[112];
@@ -281,6 +282,21 @@ static int relay_pixels(int op,int x,int y,int w,int h,uint32_t color,void *dst)
     (*e)->DeleteLocalRef(e,reply);
     return ok;
 }
+static int send_commands(const void *src,int size,int present){
+    if(!pthread_equal(owner_thread,pthread_self())) return 0;
+    JNIEnv *e=worker_env;
+    jclass cls=(*e)->GetObjectClass(e,worker_instance);
+    if(!cls) return 0;
+    jmethodID method=(*e)->GetMethodID(e,cls,"commands","([BZ)Z");
+    (*e)->DeleteLocalRef(e,cls);
+    if(!method) return 0;
+    jbyteArray packet=(*e)->NewByteArray(e,size);
+    if(!packet) return 0;
+    (*e)->SetByteArrayRegion(e,packet,0,size,src);
+    int ok=(*e)->CallBooleanMethod(e,worker_instance,method,packet,(jboolean)present);
+    (*e)->DeleteLocalRef(e,packet);
+    return ok;
+}
 static void set_egl_timer(int active){
     (*worker_env)->CallVoidMethod(worker_env,worker_instance,timer_method,(jboolean)active);
 }
@@ -302,6 +318,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
             if(!pixels_method) return NULL;
             owner_thread=pthread_self();
             pixel_call=relay_pixels;
+            frame_call=send_commands;
         }
         worker_env=e;
         worker_instance=worker;
@@ -309,6 +326,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
     }
     const char *s=data?run(b,(size_t)bytes,a):guest_tap((unsigned char)a[0]);
     pixel_call=NULL;
+    frame_call=NULL;
     egl_timer=NULL;
     worker_instance=NULL;
     worker_env=NULL;

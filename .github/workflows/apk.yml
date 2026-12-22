@@ -33,6 +33,13 @@ jobs:
           python3 tests/runner.py qemu-aarch64 build/check
           aarch64-linux-gnu-gcc -static -O2 tests/bridge_runtime.c build/deps/*.o -ldl -o build/bridge_runtime
           qemu-aarch64 build/bridge_runtime
+      - name: Replay ARM64 Aurora batches on Mesa
+        run: |
+          includes=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux")
+          aarch64-linux-gnu-gcc -shared -fPIC -O2 "${includes[@]}" runner.c build/deps/*.o -ldl -o build/extracted.so
+          aarch64-linux-gnu-gcc "${includes[@]}" tests/jni.c -ldl -o build/jni
+          qemu-aarch64 -L /usr/aarch64-linux-gnu -E TEST_RELAY=1 -E CAPTURE_FRAMES=1 build/jni < build/runtime/Aurora | grep 'main → 100'
+          bash tests/mesa/replay.sh
       - uses: actions/upload-artifact@v7
         with:
           name: MachPocket-arm64
@@ -43,6 +50,7 @@ jobs:
             build/runtime/Relay.ipa
             build/runtime/Prism.ipa
             build/runtime/PrismGL.ipa
+            build/runtime/Aurora.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa
             build/assets/Score.ipa

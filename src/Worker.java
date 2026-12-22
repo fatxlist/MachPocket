@@ -12,6 +12,15 @@ public final class Worker extends Service {
     static final int RUN=IBinder.FIRST_CALL_TRANSACTION, TAP=RUN+1;
     private boolean started;
     private IBinder relay;
+    private boolean commands(byte[] batch,boolean present){
+        Parcel in=Parcel.obtain(),out=Parcel.obtain();
+        try {
+            in.writeInt(present?1:0);
+            in.writeByteArray(batch);
+            return relay.transact(IBinder.FIRST_CALL_TRANSACTION+1,in,out,0) && out.readInt()==1;
+        } catch(Exception e){return false;}
+        finally {in.recycle();out.recycle();}
+    }
     private byte[] pixels(int op,int x,int y,int w,int h,int color){
         Parcel in=Parcel.obtain(),out=Parcel.obtain();
         try {

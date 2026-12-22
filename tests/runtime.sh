@@ -231,3 +231,12 @@ for name in ('Prism','PrismGL'):
     with zipfile.ZipFile(name+'.ipa','w',zipfile.ZIP_DEFLATED) as z:
         z.write(name,f'Payload/{name}.app/{name}')
 PY
+
+stub aurora /System/Library/Frameworks/OpenGLES.framework/OpenGLES '_glCreateShader, _glShaderSource, _glCompileShader, _glCreateProgram, _glAttachShader, _glLinkProgram, _glUseProgram, _glGenTextures, _glBindTexture, _glTexImage2D, _glTexParameteri, _glGetUniformLocation, _glUniform1f, _glUniform1i, _glViewport, _glClearColor, _glClear, _glDrawArrays, _glFlush, _glGetError'
+compile ../../tests/Aurora.c -o aurora.o
+link -o Aurora aurora.o aurora.tbd -lSystem
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile("Aurora.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Aurora","Payload/Aurora.app/Aurora")
+PY

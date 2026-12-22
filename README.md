@@ -5,11 +5,23 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.9.3** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.10.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/d532f97e6941cdb3dd1ab698a8993cff6b05cd2f/v0.9.3/MachPocket-0.9.3-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/d532f97e6941cdb3dd1ab698a8993cff6b05cd2f/v0.9.3/MachPocket-0.9.3.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/b5226b2b36cc163708e3bbab0565560147f848b2/v0.10.0/MachPocket-0.10.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/b5226b2b36cc163708e3bbab0565560147f848b2/v0.10.0/MachPocket-0.10.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+
+## Aurora · on-screen graphics
+
+[Download Aurora.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/b5226b2b36cc163708e3bbab0565560147f848b2/v0.10.0/Aurora.ipa) · [ARM64 source](tests/Aurora.c) · [Command encoder](frames.h) · [Android decoder](src/FrameStream.java)
+
+Enable **Android EGL relay** before opening Aurora.ipa. Choose **Run** and look for a moving triangle with a sunset and an orbiting light. Expect `main → 100`, 72 frames, and the renderer name. Save the report for device validation.
+
+<img src="docs/aurora.png" alt="Mesa replay of the Aurora sunset triangle" width="320">
+
+The image comes from a 512 × 512 Mesa replay. The guest supplies vertex and fragment shaders, generates a 128 × 128 RGBA8 texture and sends 311 commands in 72 batches. Each `glFlush` presents the window surface to a TextureView. FPS, mean and maximum frame intervals measure time between completed EGL swaps. The measurements include IPC and scheduling and do not isolate GPU time.
+
+The experimental window mode supports selected GLES 3 calls, a 512 × 512 logical viewport, GL_TRIANGLES with shader-generated vertices, single-string GLSL sources up to 8 KiB, scalar uniforms and RGBA8 textures up to 128 × 128. It uses session-local handles and deferred errors. Window mode and the pixel readback test are separate. Guest shaders run on the Android graphics driver. Use only trusted samples. Android device validation is pending.
 
 ## Prism checks
 
@@ -20,9 +32,9 @@ Open each IPA in MachPocket and choose Run. Both probes use [the same C source](
 | [Prism.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/Prism.ipa) | `main → 90` | Numeric CMTime, contiguous CMBlockBuffer, Date reference time and synchronous Swift task allocation |
 | [PrismGL.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/82cc15fbfd356fd3a5f6a11939c4b63e20fa879b/v0.9.0/PrismGL.ipa) | `main → 91` | Scissor and clear operations on a 64 × 64 EGL surface, followed by a red and blue pixel check |
 
-**Pixel 10 retest** — Enable **Android EGL relay** before opening PrismGL.ipa. Expect `Graphics: Android EGL relay`, `main → 91` and an Android renderer name. Save the report even if initialization fails.
+**Pixel readback** — Enable **Android EGL relay** before opening PrismGL.ipa. Expect `Graphics: Android EGL relay`, `main → 91` and an Android renderer name. Save the report even if initialization fails.
 
-The optional [relay](src/PixelRelay.java) keeps guest code in the isolated worker. A dedicated thread in the Android app owns a 64 × 64 EGL surface. Binder accepts only initialization, bounded rectangle clears and RGBA8 reads. The relay supports the same limited calls as the CPU test. It cannot run arbitrary GL workloads. It is off by default and cannot be selected together with CPU graphics.
+The optional [relay](src/PixelRelay.java) keeps guest code in the isolated worker. A dedicated thread in the Android app owns the EGL context. PrismGL uses a 64 × 64 offscreen buffer. Aurora uses an EGL window. The relay is off by default and cannot be selected together with CPU graphics.
 
 For comparison, turn the relay off and run these tests separately.
 
@@ -113,7 +125,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.9.3 |
+| Feature | Support in 0.10.0 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
@@ -125,7 +137,7 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 | Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
 | C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |
 | [CoreMedia and Swift overlays](media.h) | Numeric times, contiguous buffers, static Date intervals and synchronous task storage |
-| [OpenGL ES](gles.h) | Selected ES 3 calls on an offscreen EGL surface |
+| [OpenGL ES](gles.h) | Offscreen EGL and a window relay for selected shader, texture and triangle commands |
 | Swift ABI | `swift_slowAlloc` and `swift_slowDealloc` up to 16 MiB per allocation, thread-safe `swift_once`, OS version query. `swift_retain`, `swift_release`, `swift_errorRetain`, and `swift_errorRelease` only for `nil` and MachPocket objects |
 | Parallel work | Synchronous dispatch_apply_f with automatic queue and up to two threads for independent computation. Keep UI, SQLite and shared runtime objects on the main guest thread |
 | SQLite | In-memory databases using `:memory:`, prepared statements and selected binding, query and result functions. No file persistence or native extensions |
