@@ -4,6 +4,13 @@ import java.util.Arrays;
 import java.nio.file.*;
 public class PackageTest {
     public static void main(String[] args) throws Exception {
+        if(Scene.parse("MPUI1\nT00 Hint\tNote\n")==null || Scene.parse("MPUI1\nT00 no delimiter\n")!=null)
+            throw new AssertionError("field scene");
+        byte[] event=Scene.event(4,new String[]{null,"Я","", "🚀"});
+        if(event.length!=13 || event[0]!=4 || event[1]!=1 || event[2]!=2 || event[6]!=0 || event[8]!=4)
+            throw new AssertionError("field encoding");
+        try {Scene.event(3,new String[]{"Я".repeat(128)});throw new AssertionError("oversized field");}
+        catch(IllegalArgumentException expected){}
         byte[] raw=Files.readAllBytes(Paths.get("build/Orbit"));
         for(String file:new String[]{"build/Orbit","build/assets/Orbit.ipa"})
             if(!Arrays.equals(raw,PackageFile.load(new FileInputStream(file)))) throw new AssertionError(file);

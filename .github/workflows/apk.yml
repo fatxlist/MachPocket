@@ -57,6 +57,7 @@ jobs:
             build/runtime/Aurora.ipa
             build/runtime/Tide.ipa
             build/runtime/Keep.ipa
+            build/runtime/Memo.ipa
             build/runtime/Drift.ipa
             build/assets/Orbit.ipa
             build/assets/Pulse.ipa

@@ -47,7 +47,7 @@ public final class Main extends Activity {
         cancel.setVisibility(View.GONE);
     }
     private PackageFile current;
-    private String report="MachPocket 0.13.0";
+    private String report="MachPocket 0.14.0";
     private SharedPreferences saved;
     private final java.util.Map<String, Bitmap> images=new java.util.HashMap<>();
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -73,7 +73,7 @@ public final class Main extends Activity {
         body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         body.setFocusableInTouchMode(true); body.requestFocus();
         body.setPadding(dp(22),dp(26),dp(22),dp(28)); root.addView(body); setContentView(root);
-        label("ARM64     /     iOS Mach-O     •     0.13.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
+        label("ARM64     /     iOS Mach-O     •     0.14.0",13,mint,0).setTypeface(Typeface.MONOSPACE);
         label("MachPocket",36,white,10).setTypeface(Typeface.DEFAULT_BOLD);
         label("iOS ARM64 executables on Android. System API support is limited.",16,muted,6);
         pick=action("Pick IPA or Mach-O",mint,ink);
@@ -227,7 +227,7 @@ public final class Main extends Activity {
         screen.setVisibility(View.GONE);
         metrics.setVisibility(View.GONE);
         closeSession(); busy(true); output.setText("Reading file…");
-        report="MachPocket 0.13.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
+        report="MachPocket 0.14.0  •  API "+Build.VERSION.SDK_INT+"  •  "+Build.MODEL+"\n"+new java.util.Date()+"\n";
         body.requestFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(arg.getWindowToken(),0);
@@ -409,7 +409,16 @@ public final class Main extends Activity {
         stage.setPadding(dp(24),dp(64),dp(24),dp(48)); stage.setBackgroundColor(ink);
         scroll.addView(stage); fullscreen.setContentView(scroll);
         fullscreen.setOnCancelListener(d->closeGuest());
+        fullscreen.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         showImmersive();
+    }
+    byte[] guestEvent(int action){
+        String[] fields=new String[16];
+        if(stage!=null) for(int i=0;i<stage.getChildCount();i++){
+            View v=stage.getChildAt(i);
+            if(v instanceof EditText) fields[(Integer)v.getTag()]=((EditText)v).getText().toString();
+        }
+        return Scene.event(action,fields);
     }
     private void showImmersive(){
         fullscreen.show();
@@ -455,7 +464,28 @@ public final class Main extends Activity {
             t.setTextColor(white); t.setTextSize(26); t.setGravity(Gravity.CENTER);
             t.setTypeface(Typeface.DEFAULT_BOLD); t.setText(value);
             View item;
-            if(row.charAt(0)=='I') {
+            if(row.charAt(0)=='T'){
+                EditText input=new EditText(this);
+                int split=value.indexOf('\t');
+                input.setTag(index);
+                input.setSingleLine(true);
+                input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                input.setHint(value.substring(0,split));
+                input.setText(value.substring(split+1));
+                input.setTextColor(white); input.setHintTextColor(muted);
+                input.setTextSize(19); input.setMinHeight(dp(54));
+                input.setPadding(dp(16),dp(10),dp(16),dp(10));
+                input.setBackground(shape(0xff223044));
+                input.setFilters(new android.text.InputFilter[]{(src,start,end,dst,left,right)->{
+                    String next=dst.subSequence(0,left).toString()+src.subSequence(start,end)+dst.subSequence(right,dst.length());
+                    if(next.indexOf(0)>=0 || next.getBytes(StandardCharsets.UTF_8).length>255){
+                        input.setError("Maximum 255 UTF-8 bytes");
+                        return dst.subSequence(left,right);
+                    }
+                    return null;
+                }});
+                item=input;
+            } else if(row.charAt(0)=='I') {
                 ImageView image=new ImageView(this);
                 switch(value) {
                     case "heart.fill": image.setImageResource(R.drawable.heart); break;

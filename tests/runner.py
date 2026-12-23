@@ -128,3 +128,15 @@ with tempfile.TemporaryDirectory() as folder:
     except subprocess.CalledProcessError as e: assert e.returncode==2
     else: raise AssertionError("invalid guest storage accepted")
 print("Keep launch, pause, resume, close, saved preferences and file passed")
+
+with tempfile.TemporaryDirectory() as folder:
+    def memo(*events):
+        return subprocess.check_output(sys.argv[1:]+["",*events],input=pathlib.Path("build/runtime/Memo").read_bytes(),
+            env=dict(os.environ,KEEP_STATE=folder+"/memo"),timeout=6).decode()
+    saved=memo("3Привет 🚀!","p","r","q")
+    assert "L02 Saved! 10" in saved and "Window closed." in saved,saved
+    reopened=memo("4")
+    assert "T01 Type a note\tПривет 🚀!\nL02 Restored" in reopened and "L02 Saved 0" in reopened,reopened
+    assert "L02 Ready" in memo()
+    assert "L02 Saved 255" in memo("3"+"x"*255)
+print("Memo controller inheritance, super, UTF-8 input, UTF-16 length and restore passed")

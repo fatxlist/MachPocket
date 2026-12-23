@@ -121,11 +121,11 @@ final class Session implements ServiceConnection {
     }
     private void dispatch(){
         if(bound && !pending && binder!=null && !events.isEmpty()){
-            call(null,new byte[]{events.remove().byteValue()});
+            call(null,ui.guestEvent(events.remove()));
         }
     }
     void tap(int index) {
-        if(bound && !pending) call(null,new byte[]{(byte)index});
+        if(bound && !pending) call(null,ui.guestEvent(index));
     }
     private void call(PackageFile data,byte[] arg) {
         IBinder remote=binder;

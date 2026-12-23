@@ -5,11 +5,21 @@
 ![ARM64](https://img.shields.io/badge/ABI-arm64--v8a-233449)
 [![MIT](https://img.shields.io/badge/license-MIT-ffba76)](LICENSE)
 
-**MachPocket 0.13.0** runs small iOS ARM64 executables directly on Android. It includes a
+**MachPocket 0.14.0** runs small iOS ARM64 executables directly on Android. It includes a
 limited Objective-C bridge, five example programs and an isolated worker. No iOS image,
 Apple SDK, root or Shizuku is required. **Ordinary App Store apps are unsupported.**
 
-[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/afbc33ceaf320ce17e02cd5ad9680ac26ee1f8bc/v0.13.0/MachPocket-0.13.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/afbc33ceaf320ce17e02cd5ad9680ac26ee1f8bc/v0.13.0/MachPocket-0.13.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+[Download APK](https://raw.githubusercontent.com/fatxlist/MachPocket/efcb42f53efeeba69c3ae3b33010b98792b0cb4e/v0.14.0/MachPocket-0.14.0-arm64.apk) · [SHA-256](https://raw.githubusercontent.com/fatxlist/MachPocket/efcb42f53efeeba69c3ae3b33010b98792b0cb4e/v0.14.0/MachPocket-0.14.0.sha256) · [Pulse example](example/Pulse.m) · [Orbit example](example/Orbit.c) · [Build instructions](#building)
+
+## Memo · text input and controller subclasses
+
+[Download Memo.ipa](https://raw.githubusercontent.com/fatxlist/MachPocket/efcb42f53efeeba69c3ae3b33010b98792b0cb4e/v0.14.0/Memo.ipa) · [Objective-C source](tests/Memo.m)
+
+1. Choose **Pick IPA or Mach-O**, select Memo and tap **Run**.
+2. Tap **Type a note**, type `Привет 🚀!` and press **Save**. Expect **Saved! 10**. The rocket occupies two UTF-16 code units.
+3. Close the window and reopen the same IPA. Expect **Restored** and the saved text. **Clear** also clears the stored note.
+
+Memo uses a direct `UIResponder` subclass as its delegate and a `UIViewController` subclass that calls `[super viewDidLoad]`. Android provides the keyboard and editable controls. Single-line fields support placeholders and up to 255 UTF-8 bytes per field. Buttons and lifecycle events submit the current values together. The keyboard's Done key dismisses the keyboard. Per-keystroke delegate callbacks and secure fields are outside this subset. Use test data only.
 
 ## Keep · data across launches
 
@@ -30,6 +40,8 @@ The store holds 32 entries total across integer, boolean and string preferences 
 1. Select **Full screen · Android EGL relay**. This also enables the relay.
 2. Open Drift.ipa and choose **Run**. Drag the balloon with one finger. Pinch or rotate with two fingers.
 3. Choose **Stop** and then **Save report**. Expect `main → 120`, two bundle textures and a nonzero two-finger event count after a pinch.
+
+For comparisons use the same display mode, refresh rate, gestures and duration. Reports include late intervals and estimated missed refreshes. The longest interval includes timing context for the preceding swap, time until the next submission, EGL queue delay, command processing and waiting for the frame callback. Tick-to-wake overlaps the wait. These measurements describe host scheduling and buffer swaps. They cannot establish GPU completion or actual panel presentation times.
 
 <img src="docs/drift.png" alt="Mesa replay of the original balloon before and after a simulated pinch and rotation" width="660">
 
@@ -167,15 +179,15 @@ The [Score](example/Score.m) example defines two Objective-C classes via `@imple
 
 ## What runs
 
-| Feature | Support in 0.13.0 |
+| Feature | Support in 0.14.0 |
 | --- | --- |
 | Executable | ARM64 Mach-O PIE for iOS with `LC_MAIN`, thin or Fat32/Fat64, up to 64 MiB per ARM64 slice |
 | IPA | Limited by free space, up to 100,000 entries, single `.app` bundle. Executable name from `CFBundleExecutable`, falling back to folder name without `.app` |
 | Console | `puts`, `strlen`, `strcmp`, one argument, up to 16 KiB of output |
-| Objective-C | Class and selector lookup, selected `objc_msgSend` calls, class creation and handler registration via `class_addMethod`. Up to 16 direct `NSObject` subclasses and 16 instance methods per class; instance size up to 256 bytes |
+| Objective-C | Class and selector lookup, selected `objc_msgSend` calls, class creation and handler registration via `class_addMethod`. Up to 16 direct subclasses of `NSObject`, `UIResponder`, `UIViewController` and selected view classes, with 16 instance methods and 256 bytes per instance. Limited `objc_msgSendSuper2` for instance methods |
 | ARC | Partial `retain`, `release`, `storeStrong`, and return-value operations. The 4096-object pool is freed only when the worker exits |
-| Foundation | UTF-8, ASCII, and UTF-16 strings, integer `NSNumber`, `NSLog` without format specifiers, short arrays, single-entry dictionary, limited `NSUserDefaults` and virtual text files |
-| UI | Subset of `UIApplicationMain`, `UIWindow`, and `UIViewController`. Vertical stack of labels, buttons, and images. Three built-in symbols and standalone PNG/JPEG files from the bundle root |
+| Foundation | UTF-8, ASCII, and UTF-16 strings, UTF-16 substring boundaries, string containment, integer `NSNumber`, `NSLog` without format specifiers, short arrays, single-entry dictionary, limited `NSUserDefaults` and virtual text files |
+| UI | Subset of `UIApplicationMain`, `UIWindow`, and `UIViewController`. Vertical stack of labels, single-line text fields, buttons and images. Lazy `viewDidLoad`. Three built-in symbols and standalone PNG/JPEG files from the bundle root |
 | Libraries | Up to 64 direct and nested dylibs and `.framework` binaries from `Frameworks` via `@rpath`, up to 1 GiB of input slices and 128 MiB of code and data combined. Exports from `__text`, basic data segments, and chained fixups without initializers |
 | C++ | `new`, `delete`, `new[]`, `delete[]`, and sized deallocation. No exceptions or standard containers |
 | [CoreMedia and Swift overlays](media.h) | Numeric times, contiguous buffers, static Date intervals and synchronous task storage |

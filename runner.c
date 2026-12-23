@@ -222,7 +222,27 @@ done:
     munmap(mem,LIMIT);
     return result;
 }
-static const char *guest_tap(unsigned index){
+// An event carries the current single-line fields as (row, UTF-8 length, bytes).
+static const char *guest_tap(unsigned index,const byte *fields,size_t length){
+    unsigned seen=0;
+    while(length){
+        if(length<2 || !window || !content()) return "Invalid field packet.";
+        unsigned row=fields[0], n=fields[1];
+        fields+=2;length-=2;
+        if(row>=16 || row>=content()->count || (seen&(1u<<row)) || n>length || memchr(fields,0,n))
+            return "Invalid field data.";
+        seen|=1u<<row;
+        Object *field=content()->items[row];
+        if(!owned(field) || field->kind!=FIELD) return "Missing text field.";
+        if(!field->value || strlen(text_of(field->value))!=n ||
+           memcmp(text_of(field->value),fields,n)){
+            Object *value=make(STRING);
+            if(!value) return bridge_reason();
+            memcpy(value->text,fields,n);
+            field->value=value;
+        }
+        fields+=n;length-=n;
+    }
     if(!gl_enter()) return "Could not rebind EGL context.";
     gl_stage(10);
     const char *result;
@@ -248,7 +268,14 @@ int main(int argc,char **argv){
         }
     }
     puts(run(data,n,argc>1?argv[1]:""));
-    for(int i=2;i<argc;i++) puts(guest_tap(argv[i][0]=='p'?250:argv[i][0]=='r'?251:argv[i][0]=='q'?252:argv[i][0]-'0'));
+    for(int i=2;i<argc;i++){
+        byte packet[257];
+        size_t n=strlen(argv[i]+1);
+        if(n>255) return 4;
+        packet[0]=1;packet[1]=n;
+        memcpy(packet+2,argv[i]+1,n);
+        puts(guest_tap(argv[i][0]=='p'?250:argv[i][0]=='r'?251:argv[i][0]=='q'?252:argv[i][0]-'0',packet,n?n+2:0));
+    }
     if(path && dirty){
         FILE *f=fopen(path,"wb");
         if(!f || !fwrite(records,sizeof records,1,f) || fclose(f)) return 3;
@@ -335,9 +362,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
     const byte *b=data?(*e)->GetDirectBufferAddress(e,data):NULL;
     jlong bytes=data?(*e)->GetDirectBufferCapacity(e,data):0;
     if(data && (!b || bytes<0)) return NULL;
-    char a[257]={0};
+    char a[4114]={0};
     int size=(*e)->GetArrayLength(e,arg);
-    (*e)->GetByteArrayRegion(e,arg,0,size>256?256:size,(jbyte*)a);
+    if(size<0 || size>(data?256:4113) || (!data && !size)) return NULL;
+    (*e)->GetByteArrayRegion(e,arg,0,size,(jbyte*)a);
     if((data && !cpu_gl) || relay_mode){
         jclass cls=(*e)->GetObjectClass(e,worker);
         if(!cls) return NULL;
@@ -356,7 +384,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_machpocket_Worker_execute(JNIEnv *e,jobjec
         worker_instance=worker;
         egl_timer=set_egl_timer;
     }
-    const char *s=data?run(b,(size_t)bytes,a):guest_tap((unsigned char)a[0]);
+    const char *s=data?run(b,(size_t)bytes,a):guest_tap((unsigned char)a[0],(byte*)a+1,size-1);
     pixel_call=NULL;
     frame_call=NULL;
     egl_timer=NULL;

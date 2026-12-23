@@ -135,6 +135,13 @@ int main(int argc,char **argv){
     if(getenv("CAPTURE_FRAMES")) assert(frames==((getenv("TOUCH_TEST") || getenv("DRIFT_TEST"))?120:72));
     for(int i=2;i<argc;i++){
         image.length=1;argument.length=1;argument.data[0]=argv[i][0]=='p'?250:argv[i][0]=='r'?251:argv[i][0]=='q'?252:argv[i][0]-48;
+        size_t n=strlen(argv[i]+1);
+        if(n){
+            assert(n<=255);
+            argument.data[1]=1;argument.data[2]=n;
+            memcpy(argument.data+3,argv[i]+1,n);
+            argument.length=3+n;
+        }
         call(&env,NULL,NULL,(jbyteArray)&argument,JNI_FALSE);
         fwrite(reply.data,1,reply.length,stdout);
     }

@@ -273,3 +273,12 @@ with zipfile.ZipFile("Keep.ipa","w",zipfile.ZIP_DEFLATED) as z:
     z.writestr("Payload/Keep.app/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Keep",
         CFBundleIdentifier="dev.machpocket.keep",CFBundleDisplayName="Keep",CFBundleShortVersionString="1.0")))
 PY
+compile -fobjc-arc ../../tests/Memo.m -o memo.o
+link -L.. -lSystem -lobjc -lFoundation -lUIKit -adhoc_codesign -o Memo memo.o
+python3 - <<'PY'
+import plistlib,zipfile
+with zipfile.ZipFile("Memo.ipa","w",zipfile.ZIP_DEFLATED) as z:
+    z.write("Memo","Payload/Memo.app/Memo")
+    z.writestr("Payload/Memo.app/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Memo",
+        CFBundleIdentifier="dev.machpocket.memo",CFBundleDisplayName="Memo",CFBundleShortVersionString="1.0")))
+PY

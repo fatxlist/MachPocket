@@ -3,14 +3,15 @@
 // The isolated worker owns one session. Objects are reclaimed on worker exit.
 typedef struct Object Object;
 typedef void (*Action)(Object *,const char *,Object *);
-enum Kind { ROOT, STRING, ARRAY, DICT, WINDOW, LABEL, IMAGE, IMAGE_VIEW, BUTTON, CONTROLLER, VIEW, APP, NUMBER, DEFAULTS, FILES, CUSTOM };
+enum Kind { ROOT, STRING, ARRAY, DICT, WINDOW, LABEL, IMAGE, IMAGE_VIEW, BUTTON, CONTROLLER, VIEW, APP, NUMBER, DEFAULTS, FILES, FIELD, RESPONDER, CUSTOM };
 static const char *const classes[]={"NSObject","NSString","NSArray","NSDictionary","UIWindow",
-    "UILabel","UIImage","UIImageView","UIButton","UIViewController","UIView","UIApplication","NSNumber","NSUserDefaults","NSFileManager"};
+    "UILabel","UIImage","UIImageView","UIButton","UIViewController","UIView","UIApplication","NSNumber","NSUserDefaults","NSFileManager","UITextField","UIResponder"};
 struct Object {
     // Reserve the first 256 bytes for compiler-generated instance offsets.
     Object *guest_isa;
     byte ivars[248];
-    Object *raw_class;
+    Object *raw_class, *parent;
+    int loaded;
     int disabled,hidden,interaction_off,selected;
     Object *selected_title;
     intptr_t tag;
@@ -85,11 +86,18 @@ static Object *make(enum Kind k){
     o->interaction_off=k==LABEL || k==IMAGE_VIEW;
     return o;
 }
+static int view_kind(enum Kind k){
+    return k==VIEW || k==BUTTON || k==WINDOW || k==LABEL || k==IMAGE_VIEW || k==FIELD;
+}
 static Object *allocate_class(Object *parent,const char *name,uintptr_t extra){
-    if(parent!=types+ROOT || !name || extra) return NULL;
+    if(!name || extra) return NULL;
+    int allowed=0;
+    for(int i=0;i<CUSTOM;i++)
+        if(parent==types+i && (i==ROOT || i==RESPONDER || i==CONTROLLER || view_kind(i))) allowed=1;
+    if(!allowed) return NULL;
     Object *o=make(CUSTOM);
     if(o) {
-        o->is_class=1;
+        o->is_class=1; o->parent=parent;
         snprintf(o->text,sizeof o->text,"%s",name);
     }
     return o;
@@ -115,6 +123,14 @@ static int known_class(Object *cls){
     for(int k=0;k<CUSTOM;k++) if(cls==types+k) return 1;
     for(unsigned i=0;i<class_count;i++) if(cls==registered[i]) return 1;
     return 0;
+}
+static Object *superclass(Object *cls){
+    cls=normalize(cls);
+    if(!known_class(cls) || cls==types+ROOT) return NULL;
+    if(cls->kind==CUSTOM) return cls->parent;
+    if(view_kind(cls->kind) && cls->kind!=VIEW) return lookup("UIView");
+    if(cls->kind==VIEW || cls->kind==CONTROLLER || cls->kind==APP) return lookup("UIResponder");
+    return lookup("NSObject");
 }
 static Object *class_name(Object *cls){
     cls=normalize(cls);
@@ -217,7 +233,19 @@ static int add_method(Object *cls,const char *sel,Action imp,const char *encodin
     cls->methods[cls->count++].imp=imp;
     return 1;
 }
+static uintptr_t dispatch_message(Object *self,const char *sel,uintptr_t a,uintptr_t b,uintptr_t c,int base);
 static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,uintptr_t c){
+    return dispatch_message(self,sel,a,b,c,0);
+}
+static uintptr_t super_message(Object **info,const char *sel,uintptr_t a,uintptr_t b,uintptr_t c){
+    if(!info || !owned(info[0]) || !info[0]->isa || info[0]->isa!=normalize(info[1])){
+        bridge_error=1;return 0;
+    }
+    return dispatch_message(info[0],sel,a,b,c,1);
+}
+static uintptr_t alloc_object(Object *cls){return message(cls,"alloc",0,0,0);}
+static uintptr_t alloc_init(Object *cls){return message((Object*)alloc_object(cls),"init",0,0,0);}
+static uintptr_t dispatch_message(Object *self,const char *sel,uintptr_t a,uintptr_t b,uintptr_t c,int base){
     if(!self) return 0;
     self=normalize(self);
     Object *arg=(Object*)a;
@@ -229,7 +257,7 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     }
     enum Kind k=literal?STRING:self->kind;
 #define IS(name) (!strcmp(sel,name))
-    if(k==CUSTOM && !self->is_class && self->isa){
+    if(!base && !literal && !self->is_class && self->isa && self->isa->kind==CUSTOM){
         Object *cls=self->isa;
         for(unsigned i=0;i<cls->count;i++){
             if(!strcmp(sel,cls->methods[i].name)){
@@ -242,8 +270,11 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     }
     if(IS("class")) return (uintptr_t)object_class(self);
     if(IS("isMemberOfClass:")) return object_class(self)==normalize(arg);
-    if(IS("isKindOfClass:")) return object_class(self)==normalize(arg) || arg==types+ROOT ||
-        (arg==types+VIEW && (k==BUTTON || k==WINDOW || k==LABEL || k==IMAGE_VIEW));
+    if(IS("superclass")) return (uintptr_t)superclass(object_class(self));
+    if(IS("isKindOfClass:")){
+        for(Object *cls=object_class(self);cls;cls=superclass(cls)) if(cls==normalize(arg)) return 1;
+        return 0;
+    }
     if(!literal && self->is_class){
         if(k==APP && IS("sharedApplication")) return (uintptr_t)application();
         if((k==DEFAULTS && IS("standardUserDefaults")) || (k==FILES && IS("defaultManager"))){
@@ -252,10 +283,12 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
         }
         if(k==STRING && (IS("stringWithContentsOfFile:") || (IS("stringWithContentsOfFile:encoding:error:") && b==4)))
             return (uintptr_t)read_record(find_record(arg,1,0));
+        if(k==CUSTOM && self->parent && self->parent!=types+ROOT) k=self->parent->kind;
         Object *o=make(k);
         if(!o) return 0;
         o->isa=self; o->guest_isa=self->raw_class;
-        if(IS("new") || IS("alloc") || (k==BUTTON && IS("buttonWithType:"))) return (uintptr_t)o;
+        if(IS("new")) return message(o,"init",0,0,0);
+        if(IS("alloc") || (k==BUTTON && IS("buttonWithType:"))) return (uintptr_t)o;
         if(k==NUMBER && (IS("numberWithInt:") || IS("numberWithInteger:") || IS("numberWithBool:"))){
             o->tag=IS("numberWithInt:")?(int)a:IS("numberWithBool:")?!!(byte)a:(intptr_t)a;
             snprintf(o->text,sizeof o->text,"%ld",(long)o->tag);
@@ -290,7 +323,7 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
         if(str) memcpy(str->text,self->text,sizeof str->text);
         return (uintptr_t)str;
     }
-    if(k==BUTTON || k==VIEW || k==WINDOW || k==LABEL || k==IMAGE_VIEW){
+    if(view_kind(k)){
         if(IS("setUserInteractionEnabled:")){self->interaction_off=!a;return 0;}
         if(IS("isUserInteractionEnabled")) return !self->interaction_off;
         if(IS("setHidden:")){self->hidden=!!a;return 0;}
@@ -316,7 +349,9 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     }
     if(k==BUTTON && IS("setEnabled:")){self->disabled=!a;return 0;}
     if(k==BUTTON && IS("isEnabled")) return !self->disabled;
-    if(k==LABEL && IS("text")) return (uintptr_t)self->value;
+    if(k==FIELD && IS("setPlaceholder:")){self->key=arg;return 0;}
+    if(k==FIELD && IS("placeholder")) return (uintptr_t)self->key;
+    if((k==LABEL || k==FIELD) && IS("text")) return (uintptr_t)self->value;
     if(k==STRING && arg && (IS("hasPrefix:") || IS("hasSuffix:") || IS("stringByAppendingString:"))){
         const char *left=text_of(self),*right=text_of(arg);
         size_t n=strlen(left),m=strlen(right);
@@ -328,6 +363,28 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
         memcpy(joined->text,left,n);
         memcpy(joined->text+n,right,m+1);
         return (uintptr_t)joined;
+    }
+    if(k==STRING && (IS("copy") || IS("copyWithZone:"))) return (uintptr_t)self;
+    if(k==STRING && IS("containsString:") && arg){
+        const char *s=text_of(self), *needle=text_of(arg);
+        size_t n=strlen(needle);
+        if(!n) return 0;
+        for(;*s;s++) if(!strncmp(s,needle,n)) return 1;
+        return 0;
+    }
+    if(k==STRING && (IS("substringFromIndex:") || IS("substringToIndex:"))){
+        const char *start=text_of(self), *pos=start;
+        uintptr_t units=0;
+        while(*pos && units<a){
+            units+=1+((byte)*pos>=240);
+            do {pos++;} while(((byte)*pos&192)==128);
+        }
+        if(units!=a){bridge_error=1;return 0;}
+        size_t len=IS("substringFromIndex:")?strlen(pos):(size_t)(pos-start);
+        if(len>=256){bridge_error=1;return 0;}
+        Object *str=make(STRING);
+        if(str) memcpy(str->text,IS("substringFromIndex:")?pos:start,len);
+        return (uintptr_t)str;
     }
     if(k==STRING && IS("UTF8String")) return (uintptr_t)text_of(self);
     if(k==STRING && IS("length")){
@@ -344,16 +401,25 @@ static uintptr_t message(Object *self,const char *sel,uintptr_t a,uintptr_t b,ui
     if(k==ARRAY && IS("lastObject")) return self->count?(uintptr_t)self->items[self->count-1]:0;
     if(k==ARRAY && IS("objectAtIndexedSubscript:")) return a<self->count?(uintptr_t)self->items[a]:0;
     if(k==ARRAY && IS("firstObject")) return (uintptr_t)self->items[0];
+    if(k==CONTROLLER && IS("viewDidLoad")) return 0;
+    if(k==CONTROLLER && IS("isViewLoaded")) return self->loaded;
     if(k==CONTROLLER && IS("view")){
         if(!self->value) self->value=make(VIEW);
+        if(!self->loaded){
+            self->loaded=1;
+            message(self,"viewDidLoad",0,0,0);
+        }
         return (uintptr_t)self->value;
     }
     if(k==CONTROLLER && IS("setView:")) self->value=arg;
     else if(k==WINDOW && IS("setRootViewController:")) root_controller=arg;
     else if(k==WINDOW && IS("rootViewController")) return (uintptr_t)root_controller;
     else if((k==WINDOW || k==VIEW) && IS("addSubview:") && self->count<16) self->items[self->count++]=arg;
-    else if(k==WINDOW && IS("makeKeyAndVisible")) window=self;
-    else if((k==LABEL && IS("setText:")) || (k==IMAGE_VIEW && IS("setImage:")) ||
+    else if(k==WINDOW && IS("makeKeyAndVisible")){
+        window=self;
+        if(root_controller) message(root_controller,"view",0,0,0);
+    }
+    else if(((k==LABEL || k==FIELD) && IS("setText:")) || (k==IMAGE_VIEW && IS("setImage:")) ||
             (k==BUTTON && IS("setTitle:forState:") && b==0)) self->value=arg;
     else if(k==BUTTON && IS("addTarget:action:forControlEvents:") && c==64){
         self->target=arg; self->selector=(const char*)b;
@@ -385,12 +451,18 @@ static uintptr_t resolve(const char *sym){
     if(!strcmp(sym,"_puts")) return (uintptr_t)line;
     if(!strcmp(sym,"_strlen")) return (uintptr_t)strlen;
     if(!strcmp(sym,"_strcmp")) return (uintptr_t)strcmp;
+    if(!strcmp(sym,"_objc_msgSendSuper2")) return (uintptr_t)super_message;
+    if(!strcmp(sym,"_class_getSuperclass")) return (uintptr_t)superclass;
+    if(!strcmp(sym,"_objc_alloc")) return (uintptr_t)alloc_object;
+    if(!strcmp(sym,"_objc_alloc_init")) return (uintptr_t)alloc_init;
     if(!strcmp(sym,"_objc_msgSend")) return (uintptr_t)message;
     if(!strcmp(sym,"_objc_allocateClassPair")) return (uintptr_t)allocate_class;
     if(!strcmp(sym,"_objc_registerClassPair")) return (uintptr_t)register_class;
     if(!strcmp(sym,"_class_addMethod")) return (uintptr_t)add_method;
     for(int k=0;k<CUSTOM;k++){
         char name[64];
+        snprintf(name,sizeof name,"_OBJC_METACLASS_$_%s",classes[k]);
+        if(!strcmp(sym,name)) return (uintptr_t)lookup(classes[k]);
         snprintf(name,sizeof name,"_OBJC_CLASS_$_%s",classes[k]);
         if(!strcmp(sym,name)){
             types[k].kind=k;
@@ -416,6 +488,19 @@ static const char *snapshot(void){
         }
         Object *v=o->kind==BUTTON && o->selected && o->selected_title?o->selected_title:o->value;
         if(o->kind==IMAGE_VIEW && v) v=v->value;
+        if(o->kind==FIELD){
+            char field[528];
+            const char *hint=text_of(o->key), *value=text_of(v);
+            if(strlen(hint)>255 || strlen(value)>255) return "Text field too long.";
+            snprintf(field,sizeof field,"T%02u %s",i,hint);
+            for(char *p=field;*p;p++) if((byte)*p<32) *p=' ';
+            size_t end=strlen(field);
+            field[end++]='\t';
+            for(;*value;value++) field[end++]=(byte)*value<32?' ':*value;
+            field[end]=0;
+            line(field);
+            continue;
+        }
         char buf[288];
         snprintf(buf,sizeof buf,"%c%02u %s",o->kind==BUTTON?((o->disabled || o->interaction_off)?'D':'B'):o->kind==IMAGE_VIEW?'I':'L',i,text_of(v));
         for(char *p=buf;*p;p++) if(*p=='\n' || *p=='\r') *p=' ';

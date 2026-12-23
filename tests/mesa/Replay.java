@@ -33,6 +33,13 @@ public class Replay {
         if(clock.missed!=1) throw new AssertionError("rate change");
         for(int i=1;i<=20000;i++) clock.record(83333333L+8333333L*i,83333433L+8333333L*i,120);
         if(clock.missed!=1 || clock.frames!=20004) throw new AssertionError("long run");
+        FrameClock timing=new FrameClock();
+        timing.sample(0,1,2,10000000,11000000,14000000,120);
+        timing.sample(16000000,17000000,19000000,35000000,36000000,37000000,120);
+        if(timing.lateFrames!=1 || timing.missed!=2 || timing.gapSwap!=3000000 ||
+           timing.gapStart!=2000000 || timing.gapQueue!=1000000 || timing.gapDraw!=2000000 ||
+           timing.gapWait!=17000000 || timing.gapWake!=1000000 || clock.rateChanges!=1 ||
+           !timing.diagnostics().contains("Late intervals: 1")) throw new AssertionError("frame phases");
         boolean tide=System.getenv("TOUCH_TEST")!=null;
         boolean drift=System.getenv("DRIFT_TEST")!=null;
         GLES30.init();

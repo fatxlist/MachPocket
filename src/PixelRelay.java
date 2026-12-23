@@ -84,14 +84,31 @@ final class PixelRelay extends Binder {
     PixelRelay(Main ui){this.ui=ui;}
     void available(SurfaceTexture t){if(t!=null) texture.complete(t);}
     String summary(){
-        synchronized(clock){if(clock.frames>0) publishTiming();}
+        String detail;
+        synchronized(clock){
+            if(clock.frames>0) publishTiming();
+            detail=clock.diagnostics();
+        }
         String snapshot=stats;
-        return snapshot.isEmpty()?"":snapshot+"\nTexture updates: "+updates+" · pointer events: "+touches+
+        return snapshot.isEmpty()?"":snapshot+detail+"\nTexture updates: "+updates+" · pointer events: "+touches+
             " · two-finger events: "+pairEvents+"\nShared commands: "+sharedBytes+" B · bundle textures: "+stream.images;
     }
     private int calls;
     private volatile boolean failed;
+    // onTransact serializes callers. Exactly one task may be outstanding,
+    // and a timeout permanently fails this relay before it can be reused.
+    private final Semaphore done=new Semaphore(0);
+    private int batchBytes;
+    private long submitted;
+    private boolean batchPresent,batchOk;
+    private Exception batchError;
+    private final Runnable batch=()->{
+        try {batchOk=draw(batchBytes,batchPresent);}
+        catch(Exception ex){batchError=ex;}
+        finally {done.release();}
+    };
     private boolean draw(int bytes,boolean present) throws Exception {
+        long started=System.nanoTime();
         if(!ready || window==null || failed) return false;
         // Guest memory is mutable. Decode only a private, bounded snapshot.
         slot.position(16);
@@ -99,10 +116,13 @@ final class PixelRelay extends Binder {
         stream.run(snapshot,bytes,width,height);
         sharedBytes+=bytes;
         if(!present) return true;
+        long readyAt=System.nanoTime();
         long tick=nextTick();
+        long awake=System.nanoTime();
         if(!eglSwapBuffers(display,surface))
             throw new IllegalStateException("eglSwapBuffers 0x"+Integer.toHexString(eglGetError()));
-        synchronized(clock){clock.record(tick,System.nanoTime(),hz);}
+        long swapped=System.nanoTime();
+        synchronized(clock){clock.sample(submitted,started,readyAt,tick,awake,swapped,hz);}
         if(clock.frames==1 || clock.frames%24==0) publishTiming();
         return true;
     }
@@ -125,7 +145,14 @@ final class PixelRelay extends Binder {
             int bytes=in.readInt();
             if(bytes<0 || bytes%4!=0 || bytes>snapshot.length) return false;
             try {
-                boolean ok=thread.submit(()->draw(bytes,present)).get(3,TimeUnit.SECONDS);
+                batchBytes=bytes;
+                batchPresent=present;
+                batchOk=false;
+                submitted=System.nanoTime();
+                thread.execute(batch);
+                if(!done.tryAcquire(3,TimeUnit.SECONDS)) throw new TimeoutException("Frame timeout");
+                if(batchError!=null) throw batchError;
+                boolean ok=batchOk;
                 if(ok && present) calls=0;
                 long aspect=Math.min(65535,Math.round(4096f*width/Math.max(1,height)));
                 out.writeLong(ok?(input|(aspect<<44)):0);

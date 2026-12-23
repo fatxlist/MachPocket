@@ -79,6 +79,18 @@ int main(void){
     message(button,"setSelected:",1,0,0);
     assert(message(button,"currentTitle",0,0,0)==(uintptr_t)name && !bridge_error);
     puts("Selection, interaction and NSString composition passed");
+    Object *unicode=make(STRING);
+    strcpy(unicode->text,"Я🚀!");
+    assert(!strcmp(text_of((Object*)message(unicode,"substringFromIndex:",3,0,0)),"!"));
+    assert(!strcmp(text_of((Object*)message(unicode,"substringToIndex:",3,0,0)),"Я🚀"));
+    Object *field=make(FIELD);
+    message(window,"addSubview:",(uintptr_t)field,0,0);
+    assert(strstr(guest_tap(0,(byte[]){1,2,'a'},3),"Invalid field data"));
+    assert(strstr(guest_tap(0,(byte[]){0,0},2),"Missing text field"));
+    assert(strstr(guest_tap(0,(byte[]){1,0,1,0},4),"Invalid field data"));
+    assert(strstr(guest_tap(0,(byte[]){1,1,0},3),"Invalid field data"));
+    assert(!bridge_error);
+    puts("UTF-16 substring boundaries and malformed field events passed");
     Object foreign={0};
     assert(error_hold(&foreign)==NULL && bridge_error && !foreign.references);
     assert(!js_utf8("\xc0\x80") && !js_utf8("\xed\xa0\x80") && !js_utf8("\xf0\x9f"));

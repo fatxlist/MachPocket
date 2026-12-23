@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Read post-fixup arm64 Objective-C class_t, class_ro_t and method_list_t.
-// This subset accepts direct NSObject subclasses and instance methods.
+// This subset accepts direct NSObject and selected UIKit subclasses and instance methods.
 struct Image { byte *base; const struct segment *segments; unsigned count; };
 static int mapped(struct Image image,u64 addr,u64 length,int exec){
     for(unsigned i=0;i<image.count;i++){
@@ -57,12 +57,12 @@ static int install_classes(byte *mem,const struct segment *segments,unsigned cou
     struct Image im={mem,segments,count};
     for(u64 i=0;i<size;i+=8){
         u64 raw=wide(mem+off+i);
-        if(!mapped(im,raw,40,0) || wide((byte*)raw+8)!=(uintptr_t)&types[ROOT]) return 0;
+        if(!mapped(im,raw,40,0)) return 0;
         u64 ro=wide((byte*)raw+32)&~7ULL;
         if(!mapped(im,ro,40,0) || word((byte*)ro+8)>256) return 0;
         const char *name=cstring(im,wide((byte*)ro+24));
         if(!name || lookup(name)) return 0;
-        Object *cls=allocate_class(types+ROOT,name,0);
+        Object *cls=allocate_class((Object*)wide((byte*)raw+8),name,0);
         if(!cls || !read_methods(im,cls,wide((byte*)ro+32))) return 0;
         cls->raw_class=(Object*)raw;
         register_class(cls);

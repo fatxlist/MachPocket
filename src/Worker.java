@@ -105,7 +105,7 @@ public final class Worker extends Service {
                         started=true;
                     }
                     byte[] arg=in.createByteArray();
-                    if(arg==null || arg.length>256 || (code==TAP && arg.length!=1)) return false;
+                    if(arg==null || (code==RUN?arg.length>256:arg.length<1 || arg.length>4113)) return false;
                     byte[] result=execute(program,arg,program!=null && !shared);
                     out.writeNoException();
                     out.writeByteArray(result);
